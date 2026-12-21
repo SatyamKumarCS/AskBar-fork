@@ -7,3 +7,5 @@ DerivedData/
 *.dmg
 xcuserdata/
 *.xcuserstate
+Vendor/whisper.xcframework/
+AskBar/Models/*.bin

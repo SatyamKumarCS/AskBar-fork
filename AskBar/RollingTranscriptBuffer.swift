@@ -3,8 +3,8 @@
 //  AskBar
 //
 //  A small, testable time-windowed buffer for finalized meeting transcript
-//  segments. Kept separate from MeetingAudioCapture so pruning and preview
-//  behavior can be unit tested without ScreenCaptureKit or speech permissions.
+//  segments. Kept separate from MeetingAudioCapture so pruning behavior can
+//  be unit tested without ScreenCaptureKit or speech permissions.
 //
 
 import Foundation
@@ -30,13 +30,5 @@ struct RollingTranscriptBuffer {
 
     func joined() -> String {
         entries.map(\.text).joined(separator: " ")
-    }
-
-    func preview(appendingPartial partial: String) -> String {
-        let finalized = joined()
-        let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        if finalized.isEmpty { return trimmed }
-        if trimmed.isEmpty { return finalized }
-        return finalized + " " + trimmed
     }
 }

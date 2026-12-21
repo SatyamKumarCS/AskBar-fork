@@ -26,17 +26,6 @@ struct RollingTranscriptBufferTests {
         #expect(buffer.joined() == "first second")
     }
 
-    @Test func previewCombinesFinalizedAndPartialText() {
-        var buffer = RollingTranscriptBuffer()
-        let now = Date(timeIntervalSince1970: 10_000)
-        buffer.append("one", at: now, retaining: 60)
-        buffer.append("two", at: now, retaining: 60)
-
-        #expect(buffer.preview(appendingPartial: "three") == "one two three")
-        #expect(buffer.preview(appendingPartial: "   ") == "one two")
-        #expect(buffer.preview(appendingPartial: "") == "one two")
-    }
-
     @Test func removeAllClearsEverything() {
         var buffer = RollingTranscriptBuffer()
         buffer.append("one", at: Date(), retaining: 60)

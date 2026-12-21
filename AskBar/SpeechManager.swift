@@ -22,14 +22,6 @@ final class SpeechManager: ObservableObject {
     /// instead of replacing whatever the user already typed.
     var baseText: String = ""
 
-    /// Called on the main actor immediately before a recognition task starts,
-    /// after permissions have been granted. Used to free the system recognition
-    /// slot before opening the microphone.
-    var onWillStart: (() -> Void)?
-
-    /// Called on the main actor whenever a recording attempt ends or fails.
-    var onDidStop: (() -> Void)?
-
     private let audioEngine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -97,11 +89,7 @@ final class SpeechManager: ObservableObject {
             return
         }
 
-        onWillStart?()
-        guard desiredRecording else {
-            onDidStop?()
-            return
-        }
+        guard desiredRecording else { return }
         do {
             try beginAudioSession(recognizer: recognizer)
             isRecording = true
@@ -111,7 +99,6 @@ final class SpeechManager: ObservableObject {
             desiredRecording = false
             removeTapIfNeeded()
             cleanup()
-            onDidStop?()
         }
     }
 
@@ -221,7 +208,6 @@ final class SpeechManager: ObservableObject {
         request?.endAudio()
         cleanup()
         isRecording = false
-        onDidStop?()
     }
 
     private func armStartWatchdog() {

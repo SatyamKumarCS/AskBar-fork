@@ -118,17 +118,6 @@ struct BarView: View {
             }
         }
         .onAppear {
-            // Free the shared speech recognizer before dictation starts, and
-            // give it back only once the microphone really is idle.
-            speechManager.onWillStart = { [weak capture = meetingModeCapture] in
-                capture?.pauseRecognizer()
-            }
-            speechManager.onDidStop = { [weak capture = meetingModeCapture, weak speech = speechManager] in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard let speech, !speech.isRecording, !speech.isStarting else { return }
-                    capture?.resumeRecognizer()
-                }
-            }
             DispatchQueue.main.async { composerFocused = true }
         }
         .onReceive(meetingModeCapture.utterancePublisher) { handleIncomingUtterance($0) }
@@ -550,9 +539,6 @@ struct BarView: View {
                         ForEach(messages) { message in
                             messageBubble(message).id(message.id)
                         }
-                        if meetingModeCapture.isCapturing, !meetingModeCapture.livePartial.isEmpty {
-                            livePartialRow
-                        }
                         Color.clear.frame(height: 1).id("threadBottom")
                     }
                     .padding(.horizontal, 12)
@@ -565,14 +551,6 @@ struct BarView: View {
                     // Token-by-token updates can fire hundreds of times per
                     // answer; keep the follow-the-stream effect without
                     // animating on every chunk.
-                    let now = Date()
-                    guard now.timeIntervalSince(lastAutoScrollAt) > 0.12 else { return }
-                    lastAutoScrollAt = now
-                    withAnimation(.linear(duration: 0.12)) {
-                        proxy.scrollTo("threadBottom", anchor: .bottom)
-                    }
-                }
-                .onChange(of: meetingModeCapture.livePartial) { _, _ in
                     let now = Date()
                     guard now.timeIntervalSince(lastAutoScrollAt) > 0.12 else { return }
                     lastAutoScrollAt = now
@@ -693,22 +671,6 @@ struct BarView: View {
             .padding(.vertical, 4)
             .padding(.horizontal, 8)
         }
-    }
-
-    private var livePartialRow: some View {
-        HStack(alignment: .top, spacing: 8) {
-            roleTag("THEM", color: .green.opacity(0.55))
-            Text(meetingModeCapture.livePartial)
-                .font(.system(size: 12))
-                .italic()
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ProgressView()
-                .scaleEffect(0.45)
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 8)
     }
 
     private func clock(_ date: Date) -> String {

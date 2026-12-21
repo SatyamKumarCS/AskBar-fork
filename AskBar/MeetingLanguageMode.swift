@@ -3,9 +3,9 @@
 //  AskBar
 //
 //  The remote-speaker transcription language for Meeting Mode. English is the
-//  primary language; Hinglish and Hindi are the secondary modes. On macOS 26+
-//  the mode selects a SpeechAnalyzer locale; on older macOS it selects the
-//  closest legacy SFSpeechRecognizer locale.
+//  primary language; Hinglish and Hindi are the secondary modes. Meeting audio
+//  is transcribed offline by the bundled Whisper model, and the same mode also
+//  selects the reply instruction (Roman Hinglish for Hindi-family modes).
 //
 
 import Foundation
@@ -35,12 +35,31 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Locale passed to SpeechAnalyzer/SpeechTranscriber on macOS 26+.
-    var speechAnalyzerLocaleID: String { rawValue }
+    /// Language code passed to Whisper. Hinglish and Hindi both use the Hindi
+    /// tokenizer; the initial prompt keeps mixed speech in Roman script.
+    var whisperLanguageCode: String {
+        switch self {
+        case .english: return "en"
+        case .hinglish, .hindi: return "hi"
+        }
+    }
 
-    /// Closest locale supported by the legacy SFSpeechRecognizer. It has no
-    /// `mul-IN`, so Hinglish falls back to Indian English, which keeps Hindi
-    /// words in Roman script instead of forcing Devanagari.
+    /// Initial prompt that biases Whisper toward technical vocabulary and, for
+    /// Hinglish/Hindi, Roman (Latin) script instead of Devanagari.
+    var whisperInitialPrompt: String {
+        let terms = "API, JSON, GitHub, Swift, Python, TypeScript, React, Docker, AWS, LLM, RAG, embedding, token, SRAM, LangChain, LangGraph, Kubernetes, PostgreSQL, gRPC."
+        switch self {
+        case .english:
+            return "Technical terms: \(terms)"
+        case .hinglish, .hindi:
+            return "Hinglish in Roman script. Hinglish: hum SRAM cache use kar rahe hain, LangChain aur LangGraph se agent workflow bana hai, deployment Kubernetes par hoga. Technical terms: \(terms)"
+        }
+    }
+
+    /// Closest locale supported by the legacy SFSpeechRecognizer (still used
+    /// for push-to-talk microphone dictation). It has no `mul-IN`, so Hinglish
+    /// falls back to Indian English, which keeps Hindi words in Roman script
+    /// instead of forcing Devanagari.
     var legacyLocaleID: String {
         switch self {
         case .english, .hinglish: return "en-IN"
