@@ -64,6 +64,8 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     /// Fires once per finalized utterance. Used by the UI to drive the
     /// chat-style auto-send.
     let utterancePublisher = PassthroughSubject<String, Never>()
+    /// Timing metrics for the most recently published finalized utterance.
+    private(set) var lastUtteranceTiming: UtteranceTiming?
 
     // MARK: - Private
     private var stream: SCStream?
@@ -251,9 +253,9 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
             vadModelURL: assets.vad,
             languageCode: mode.whisperLanguageCode,
             initialPrompt: mode.whisperInitialPrompt,
-            onFinal: { [weak self] text in
+            onFinal: { [weak self] text, timing in
                 guard let self, self.recognitionGeneration == generation else { return }
-                self.handleWhisperFinal(text)
+                self.handleWhisperFinal(text, timing: timing)
             },
             onError: { [weak self] message in
                 guard let self, self.recognitionGeneration == generation else { return }
@@ -267,9 +269,10 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         session.preload()
     }
 
-    private func handleWhisperFinal(_ text: String) {
+    private func handleWhisperFinal(_ text: String, timing: UtteranceTiming) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        lastUtteranceTiming = timing
         appendToBuffer(trimmed)
         utterancePublisher.send(trimmed)
     }

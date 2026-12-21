@@ -6,6 +6,9 @@
 import SwiftUI
 import AppKit
 import Combine
+import OSLog
+
+private let barTimingLogger = Logger(subsystem: "com.aryankinha.AskBar", category: "timing")
 
 // MARK: - Conversation model
 
@@ -774,6 +777,8 @@ struct BarView: View {
         let id = aiMsg.id
         activeStreamIDs.insert(id)
         let provider = selectedProvider
+        let model = provider.selectedModel
+        let requestStartNs = DispatchTime.now().uptimeNanoseconds
         let systemPrompt: String
         if let systemPromptOverride {
             systemPrompt = systemPromptOverride
@@ -795,8 +800,16 @@ struct BarView: View {
             do {
                 let service = AIServiceFactory.make(for: provider)
                 let stream = try await service.send(prompt: prompt, systemPrompt: systemPrompt)
+                var loggedFirstToken = false
                 for try await chunk in stream {
                     if Task.isCancelled { break }
+                    if !loggedFirstToken, !chunk.isEmpty {
+                        loggedFirstToken = true
+                        let ms = UtteranceTiming.elapsedMs(from: requestStartNs, to: DispatchTime.now().uptimeNanoseconds)
+                        barTimingLogger.info(
+                            "firstToken source=prompt provider=\(provider.rawValue, privacy: .public) model=\(model, privacy: .public) ms=\(ms, format: .fixed(precision: 0))"
+                        )
+                    }
                     if let idx = messages.firstIndex(where: { $0.id == id }) {
                         messages[idx].text += chunk
                     }
@@ -845,6 +858,9 @@ struct BarView: View {
         let id = aiMsg.id
         activeStreamIDs.insert(id)
         let provider = selectedProvider
+        let model = provider.selectedModel
+        let timing = meetingModeCapture.lastUtteranceTiming
+        let transcriptReadyNs = timing?.transcriptReadyNs ?? DispatchTime.now().uptimeNanoseconds
         let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a clear, simple reply I can say back."
         let resume = ResumeStore.shared
         let systemPrompt = buildSystemPrompt(meetingContext: meetingModeCapture.getContextForPrompt(),
@@ -861,8 +877,18 @@ struct BarView: View {
             do {
                 let service = AIServiceFactory.make(for: provider)
                 let stream = try await service.send(prompt: prompt, systemPrompt: systemPrompt)
+                var loggedFirstToken = false
                 for try await chunk in stream {
                     if Task.isCancelled { break }
+                    if !loggedFirstToken, !chunk.isEmpty {
+                        loggedFirstToken = true
+                        let ttftMs = UtteranceTiming.elapsedMs(from: transcriptReadyNs, to: DispatchTime.now().uptimeNanoseconds)
+                        let audioSec = timing?.audioSeconds ?? 0
+                        let sttMs = timing?.pauseToTranscriptMs ?? 0
+                        barTimingLogger.info(
+                            "firstToken source=meeting provider=\(provider.rawValue, privacy: .public) model=\(model, privacy: .public) audio=\(audioSec, format: .fixed(precision: 2))s pauseToTranscript=\(sttMs, format: .fixed(precision: 0))ms transcriptToFirstToken=\(ttftMs, format: .fixed(precision: 0))ms"
+                        )
+                    }
                     if let idx = messages.firstIndex(where: { $0.id == id }) {
                         messages[idx].text += chunk
                     }

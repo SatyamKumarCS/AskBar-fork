@@ -14,7 +14,22 @@
 
 import Foundation
 import AVFoundation
+import OSLog
 import crispasr
+
+/// Per-utterance monotonic latency metrics captured without logging transcript text.
+struct UtteranceTiming: Sendable, Equatable {
+    let audioSeconds: Double
+    let pauseToTranscriptMs: Double
+    let transcriptReadyNs: UInt64
+
+    static func elapsedMs(from startNs: UInt64, to endNs: UInt64) -> Double {
+        guard endNs >= startNs else { return 0 }
+        return Double(endNs - startNs) / 1_000_000.0
+    }
+}
+
+private let meetingTimingLogger = Logger(subsystem: "com.aryankinha.AskBar", category: "timing")
 
 /// Resolves the bundled speech models. Both the Qwen3-ASR GGUF model and the
 /// Silero VAD model are copied into the app's Resources by Xcode.
@@ -132,7 +147,7 @@ enum WhisperTextSanitizer {
 }
 
 final class WhisperMeetingSession: @unchecked Sendable {
-    typealias TextHandler = @MainActor @Sendable (String) -> Void
+    typealias TextHandler = @MainActor @Sendable (String, UtteranceTiming) -> Void
     typealias ErrorHandler = @MainActor @Sendable (String) -> Void
 
     // MARK: - VAD tuning
@@ -351,16 +366,31 @@ final class WhisperMeetingSession: @unchecked Sendable {
 
             let finalized = processVAD(samples)
             if !finalized.isEmpty {
-                var results: [String] = []
-                for samples in finalized {
-                    if let text = transcribe(samples) {
-                        results.append(text)
-                    }
-                }
-                for text in results {
-                    let handler = onFinal
-                    Task { @MainActor in
-                        handler(text)
+                for segment in finalized {
+                    let transcribeStartNs = segment.pauseDetectedNs
+                    if let text = transcribe(segment.samples) {
+                        let readyNs = DispatchTime.now().uptimeNanoseconds
+                        let audioSeconds = Double(segment.samples.count) / Double(Self.sampleRate)
+                        let pauseToTranscriptMs = UtteranceTiming.elapsedMs(from: transcribeStartNs, to: readyNs)
+                        let timing = UtteranceTiming(
+                            audioSeconds: audioSeconds,
+                            pauseToTranscriptMs: pauseToTranscriptMs,
+                            transcriptReadyNs: readyNs
+                        )
+                        meetingTimingLogger.info(
+                            "utterance audio=\(audioSeconds, format: .fixed(precision: 2))s pauseToTranscript=\(pauseToTranscriptMs, format: .fixed(precision: 0))ms chars=\(text.count)"
+                        )
+                        let handler = onFinal
+                        Task { @MainActor in
+                            handler(text, timing)
+                        }
+                    } else {
+                        let readyNs = DispatchTime.now().uptimeNanoseconds
+                        let audioSeconds = Double(segment.samples.count) / Double(Self.sampleRate)
+                        let pauseToTranscriptMs = UtteranceTiming.elapsedMs(from: transcribeStartNs, to: readyNs)
+                        meetingTimingLogger.info(
+                            "utterance empty audio=\(audioSeconds, format: .fixed(precision: 2))s pauseToTranscript=\(pauseToTranscriptMs, format: .fixed(precision: 0))ms"
+                        )
                     }
                 }
             }
@@ -443,7 +473,12 @@ final class WhisperMeetingSession: @unchecked Sendable {
 
     // MARK: - VAD segmentation
 
-    private func processVAD(_ newSamples: [Float]) -> [[Float]] {
+    private struct FinalizedUtterance {
+        let samples: [Float]
+        let pauseDetectedNs: UInt64
+    }
+
+    private func processVAD(_ newSamples: [Float]) -> [FinalizedUtterance] {
         guard let vadContext else { return [] }
 
         var input: [Float]
@@ -477,7 +512,7 @@ final class WhisperMeetingSession: @unchecked Sendable {
         }
         guard probabilities.count >= chunkCount else { return [] }
 
-        var finalized: [[Float]] = []
+        var finalized: [FinalizedUtterance] = []
 
         for chunkIndex in 0..<chunkCount {
             let start = chunkIndex * window
@@ -515,7 +550,10 @@ final class WhisperMeetingSession: @unchecked Sendable {
 
             if trailingSilenceChunks >= Self.minSilenceChunks {
                 if let trimmed = finalizeUtterance() {
-                    finalized.append(trimmed)
+                    finalized.append(FinalizedUtterance(
+                        samples: trimmed,
+                        pauseDetectedNs: DispatchTime.now().uptimeNanoseconds
+                    ))
                 }
                 let keep = min(utterance.count, Self.prerollSamples)
                 preroll = Array(utterance.suffix(keep))
@@ -527,7 +565,10 @@ final class WhisperMeetingSession: @unchecked Sendable {
             } else if utterance.count >= Self.maxUtteranceSamples {
                 // Split on the quietest recent chunk instead of slicing mid-word.
                 if let split = splitLongUtterance() {
-                    finalized.append(split.head)
+                    finalized.append(FinalizedUtterance(
+                        samples: split.head,
+                        pauseDetectedNs: DispatchTime.now().uptimeNanoseconds
+                    ))
                     utterance = split.tail
                     utteranceProbs = split.tailProbs
                     speechChunks = utteranceProbs.filter { $0 >= Self.speechThreshold }.count

@@ -40,4 +40,9 @@ struct WhisperTextSanitizerTests {
             == "Thank you for joining the call."
         )
     }
+
+    @Test func computesMonotonicElapsedMsSafely() {
+        #expect(UtteranceTiming.elapsedMs(from: 1_000_000_000, to: 1_250_000_000) == 250.0)
+        #expect(UtteranceTiming.elapsedMs(from: 2_000_000_000, to: 1_000_000_000) == 0.0)
+    }
 }
