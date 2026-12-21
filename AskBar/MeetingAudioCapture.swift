@@ -3,8 +3,9 @@
 //  AskBar
 //
 //  Captures audio from running meeting/browser apps via ScreenCaptureKit,
-//  transcribes it with SFSpeechRecognizer, and exposes a rolling N-second
-//  transcript that AskBar can inject into AI prompts as context.
+//  transcribes it with SpeechAnalyzer on macOS 26+ (legacy SFSpeechRecognizer
+//  below that), and exposes a rolling N-second transcript that AskBar can
+//  inject into AI prompts as context.
 //
 
 import Foundation
@@ -14,19 +15,19 @@ import Speech
 import Combine
 import CoreMedia
 
-/// The active recognition request, guarded so the ScreenCaptureKit audio
-/// callback can append without hopping to the main actor (or racing a
-/// pause/restart). The request reference is captured before appending, so an
-/// in-flight buffer can never be delivered to a newer request.
+/// The active audio sink, guarded so the ScreenCaptureKit callback can append
+/// without hopping to the main actor (or racing a pause/restart). The sink is
+/// captured before appending, so an in-flight buffer can never be delivered to
+/// a newer recognition session.
 nonisolated private final class AudioRequestBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var sink: (@Sendable (AVAudioPCMBuffer) -> Void)?
     private var lastBufferAt = Date.distantPast
 
-    func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+    func setSink(_ sink: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
         lock.lock()
-        self.request = request
-        if request == nil { lastBufferAt = .distantPast }
+        self.sink = sink
+        if sink == nil { lastBufferAt = .distantPast }
         lock.unlock()
     }
 
@@ -38,10 +39,10 @@ nonisolated private final class AudioRequestBox: @unchecked Sendable {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
-        let request = self.request
-        if request != nil { lastBufferAt = Date() }
+        let sink = self.sink
+        if sink != nil { lastBufferAt = Date() }
         lock.unlock()
-        request?.append(buffer)
+        sink?(buffer)
     }
 
     func lastBufferDate() -> Date {
@@ -75,10 +76,10 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     @Published var lastError: String = ""
     @Published private(set) var isStarting: Bool = false
     @Published private(set) var isCapturingAllAudio: Bool = false
+    @Published private(set) var transcriptionEngineName: String = "Legacy Speech"
 
-    /// Fires once per finalized utterance (i.e. each time the speaker pauses
-    /// long enough that SFSpeechRecognizer marks the result as final). Used
-    /// by the UI to drive the chat-style auto-send.
+    /// Fires once per finalized utterance. Used by the UI to drive the
+    /// chat-style auto-send.
     let utterancePublisher = PassthroughSubject<String, Never>()
 
     // MARK: - Private
@@ -86,6 +87,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var analyzerSession: AnyObject?
     private var debounceTimer: Timer?
     private let audioQueue = DispatchQueue(label: "askbar.meeting.audio")
 
@@ -290,7 +292,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     func resumeRecognizer() {
         guard isCapturing, isPaused else { return }
         isPaused = false
-        guard recognitionTask == nil else { return }
+        guard recognitionTask == nil, analyzerSession == nil else { return }
         setupSpeechRecognition()
     }
 
@@ -302,7 +304,94 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         teardownRecognition()
         let generation = recognitionGeneration
 
-        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        lastPartialText = ""
+        emittedPrefixForCurrentRequest = ""
+        livePartial = ""
+        lastPartialChangeAt = Date()
+        requestStartedAt = Date()
+        meetingAudioRequestBox.resetTimestamp()
+
+        if #available(macOS 26.0, *) {
+            setupSpeechAnalyzer(generation: generation)
+        } else {
+            setupLegacySpeechRecognition(generation: generation)
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private func setupSpeechAnalyzer(generation: UInt64) {
+        transcriptionEngineName = "SpeechAnalyzer"
+        let mode = MeetingLanguageMode.current
+
+        Task { @MainActor in
+            do {
+                let prepared = try await SpeechAnalyzerMeetingSession.prepare(
+                    localeID: mode.speechAnalyzerLocaleID
+                )
+                guard recognitionGeneration == generation, isCapturing, !isPaused else { return }
+
+                let session = SpeechAnalyzerMeetingSession(
+                    locale: prepared.locale,
+                    format: prepared.format,
+                    onPartial: { [weak self] text in
+                        guard let self, self.recognitionGeneration == generation else { return }
+                        self.handleAnalyzerPartial(text)
+                    },
+                    onFinal: { [weak self] text in
+                        guard let self, self.recognitionGeneration == generation else { return }
+                        self.handleAnalyzerFinal(text)
+                    },
+                    onSpeechEnd: { [weak self] text in
+                        guard let self, self.recognitionGeneration == generation else { return }
+                        self.handleAnalyzerFinal(text)
+                    },
+                    onError: { [weak self] error in
+                        guard let self, self.recognitionGeneration == generation else { return }
+                        self.lastError = "SpeechAnalyzer error: \(error.localizedDescription)"
+                        guard self.isCapturing, !self.isPaused else { return }
+                        self.teardownRecognition()
+                        try? await Task.sleep(nanoseconds: 600_000_000)
+                        guard self.isCapturing, !self.isPaused else { return }
+                        self.setupSpeechRecognition()
+                    }
+                )
+                analyzerSession = session
+                meetingAudioRequestBox.setSink { buffer in
+                    session.append(buffer)
+                }
+            } catch {
+                guard recognitionGeneration == generation, isCapturing, !isPaused else { return }
+                lastError = "SpeechAnalyzer unavailable (\(error.localizedDescription)); using legacy speech."
+                setupLegacySpeechRecognition(generation: generation)
+            }
+        }
+    }
+
+    private func handleAnalyzerPartial(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lastPartialText = trimmed
+        lastPartialChangeAt = Date()
+        livePartial = trimmed
+        rollingTranscript = bufferText(appendingPartial: trimmed)
+        lastError = ""
+    }
+
+    private func handleAnalyzerFinal(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        livePartial = ""
+        lastPartialText = ""
+        // SpeechAnalyzer finals are already segmented utterance results, so
+        // emit them directly instead of the legacy debounce/restart path.
+        appendToBuffer(trimmed)
+        utterancePublisher.send(trimmed)
+    }
+
+    private func setupLegacySpeechRecognition(generation: UInt64) {
+        transcriptionEngineName = "Legacy Speech"
+        let localeID = MeetingLanguageMode.current.legacyLocaleID
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID))
         speechRecognizer = recognizer
         recognizer?.defaultTaskHint = .dictation
 
@@ -310,14 +399,9 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = false
         recognitionRequest = request
-        meetingAudioRequestBox.set(request)
-        meetingAudioRequestBox.resetTimestamp()
-
-        lastPartialText = ""
-        emittedPrefixForCurrentRequest = ""
-        livePartial = ""
-        lastPartialChangeAt = Date()
-        requestStartedAt = Date()
+        meetingAudioRequestBox.setSink { buffer in
+            request.append(buffer)
+        }
 
         // Debounce timer drives utterance-boundary detection from partial
         // results, because SFSpeechRecognizer rarely emits isFinal on a
@@ -382,7 +466,16 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest = nil
-        meetingAudioRequestBox.set(nil)
+
+        if #available(macOS 26.0, *),
+           let session = analyzerSession as? SpeechAnalyzerMeetingSession {
+            analyzerSession = nil
+            Task { await session.shutdown() }
+        } else {
+            analyzerSession = nil
+        }
+
+        meetingAudioRequestBox.setSink(nil)
         livePartial = ""
         lastPartialText = ""
         emittedPrefixForCurrentRequest = ""

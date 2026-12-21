@@ -18,6 +18,17 @@ struct SystemPromptTests {
         #expect(prompt.lowercased().contains("never mention"))
     }
 
+    @Test func hinglishModeAddsRomanHinglishInstruction() {
+        let prompt = buildSystemPrompt(languageMode: .hinglish)
+        #expect(prompt.contains("Hinglish"))
+        #expect(prompt.contains("Roman"))
+        #expect(prompt.contains("Do not use Devanagari"))
+    }
+
+    @Test func englishModeDoesNotAddHinglishInstruction() {
+        #expect(!buildSystemPrompt(languageMode: .english).contains("Hinglish"))
+    }
+
     @Test func basePromptKeepsShortBulletContract() {
         #expect(askBarSystemPrompt.contains("•"))
         #expect(askBarSystemPrompt.contains("Maximum 6 bullets"))

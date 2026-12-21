@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("meetingAutoTriggerInterval") private var meetingAutoTriggerInterval: Double = 30.0
     @AppStorage("meetingAutoTriggerPrompt") private var meetingAutoTriggerPrompt: String = "Based on the meeting so far, what should I say next? Be brief and direct."
     @AppStorage("meetingAutoOnSilence") private var meetingAutoOnSilence: Bool = true
+    @AppStorage(MeetingLanguageMode.defaultsKey) private var meetingLanguageRaw: String = MeetingLanguageMode.english.rawValue
     @StateObject private var meetingCapture = MeetingAudioCapture.shared
     @ObservedObject private var hotkeyStore = HotkeyStore.shared
     @State private var screenPermissionGranted: Bool?
@@ -26,6 +27,13 @@ struct SettingsView: View {
         Binding(
             get: { AIProvider(rawValue: selectedProviderRaw) ?? .claude },
             set: { selectedProviderRaw = $0.rawValue }
+        )
+    }
+
+    private var meetingLanguageMode: Binding<MeetingLanguageMode> {
+        Binding(
+            get: { MeetingLanguageMode(rawValue: meetingLanguageRaw) ?? .english },
+            set: { meetingLanguageRaw = $0.rawValue }
         )
     }
 
@@ -198,6 +206,23 @@ struct SettingsView: View {
                 }
             }
             Section("Capture") {
+                Picker("Transcription language", selection: meetingLanguageMode) {
+                    ForEach(MeetingLanguageMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .onChange(of: meetingLanguageRaw) { _, _ in
+                    guard meetingCapture.isCapturing else { return }
+                    Task {
+                        await meetingCapture.stopCapture()
+                        await meetingCapture.startCapture()
+                    }
+                }
+                Text("English is primary. Hinglish uses Apple’s mixed Indian locale on macOS 26+; Hindi/Hinglish replies are given in Roman Hinglish.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                LabeledContent("Transcription engine", value: meetingCapture.transcriptionEngineName)
                 Toggle(isOn: Binding(
                     get: { meetingCapture.isCapturing || meetingCapture.isStarting },
                     set: { newValue in

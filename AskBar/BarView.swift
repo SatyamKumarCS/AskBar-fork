@@ -34,10 +34,15 @@ struct BarView: View {
     // MARK: Composer state
     @State private var inputText: String = ""
     @AppStorage(AIProvider.selectedProviderDefaultsKey) private var selectedProviderRaw: String = "claude"
+    @AppStorage(MeetingLanguageMode.defaultsKey) private var meetingLanguageRaw: String = MeetingLanguageMode.english.rawValue
     @FocusState private var composerFocused: Bool
 
     private var selectedProvider: AIProvider {
         AIProvider(rawValue: selectedProviderRaw) ?? .claude
+    }
+
+    private var meetingLanguageMode: MeetingLanguageMode {
+        MeetingLanguageMode(rawValue: meetingLanguageRaw) ?? .english
     }
 
     // MARK: Unified conversation
@@ -751,7 +756,8 @@ struct BarView: View {
         appendUserAndStreamReply(prompt: mode.userPrompt(latestUtterance: latestUtterance),
                                  role: .autoSuggestion,
                                  hideUserBubble: true,
-                                 systemPromptOverride: buildSystemPrompt(meetingContext: context))
+                                 systemPromptOverride: buildSystemPrompt(meetingContext: context,
+                                                                          languageMode: meetingLanguageMode))
     }
 
     private func sendAutoSuggestion() {
@@ -788,7 +794,8 @@ struct BarView: View {
             systemPrompt = systemPromptOverride
         } else {
             let meetingContext = meetingModeCapture.isCapturing ? meetingModeCapture.getContextForPrompt() : ""
-            systemPrompt = buildSystemPrompt(meetingContext: meetingContext)
+            systemPrompt = buildSystemPrompt(meetingContext: meetingContext,
+                                             languageMode: meetingLanguageMode)
         }
 
         let task = Task { @MainActor in
@@ -849,7 +856,8 @@ struct BarView: View {
         activeStreamIDs.insert(id)
         let provider = selectedProvider
         let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a brief, direct reply I can say back."
-        let systemPrompt = buildSystemPrompt(meetingContext: meetingModeCapture.getContextForPrompt())
+        let systemPrompt = buildSystemPrompt(meetingContext: meetingModeCapture.getContextForPrompt(),
+                                             languageMode: meetingLanguageMode)
 
         let task = Task { @MainActor in
             defer {

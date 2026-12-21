@@ -21,10 +21,10 @@ All releases: <https://github.com/aryankinha/AskBar/releases>
 - Global hotkey: **⌘⇧Space** from any app (uses Carbon API — no Accessibility permission needed)
 - Voice session shortcut: **⌘⇧V** opens AskBar and starts dictation
 - Floating, draggable bar (remembers position; auto-recovers if dragged off-screen)
-- Type **or** speak (built-in `SFSpeechRecognizer`, auto-stop on silence, auto-send on stop)
+- Type **or** speak (built-in speech recognition, auto-stop on silence, auto-send on stop)
 - 6 providers: Claude, OpenAI, Groq, Gemini, OpenRouter, NVIDIA — with per-provider model picker
 - Streaming token-by-token responses
-- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it, and replies to each utterance inline in a unified chat thread. Optional auto-suggest on a timer.
+- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it, and replies to each utterance inline in a unified chat thread. Optional auto-suggest on a timer. On macOS 26+, transcription uses Apple's `SpeechAnalyzer`; older macOS falls back to `SFSpeechRecognizer`.
 - Hotkey-driven **Reply / Recap / Follow-up** modes while Meeting Mode is listening, with speaker-labelled, timestamped live transcript. Shortcuts are editable in Settings; defaults are ⌥Space, ⌥R, and ⌥F.
 - One scrolling thread for you / AI / them / auto-suggestions (the thread is visual: each request is currently independent)
 
@@ -95,7 +95,7 @@ Each provider row has a **Test connection** button. It saves the key, sends one 
 ## Privacy
 
 - **API keys** live in the Keychain and are sent only to the provider you select.
-- **Voice input and Meeting Mode** use Apple's `SFSpeechRecognizer`; audio may be processed on Apple's speech servers (on-device recognition is not forced).
+- **Voice input and Meeting Mode** use Apple's speech recognition. On macOS 26+, Meeting Mode uses on-device `SpeechAnalyzer`; the legacy fallback may use Apple's speech servers (on-device recognition is not forced there).
 - **Meeting Mode** captures call audio through ScreenCaptureKit. If none of the supported call apps is running, it falls back to all system audio on the display; the UI shows a warning when that happens. AskBar excludes its own windows and audio from capture.
 - **Prompts and meeting context** are sent to the selected AI provider (Claude, OpenAI, Groq, Gemini, OpenRouter, or NVIDIA).
 
@@ -103,6 +103,7 @@ Each provider row has a **Test connection** button. It saves the key, sends one 
 
 - Requests are independent: the on-screen thread is visual and does not send prior turns as conversation history.
 - Meeting Mode transcribes the other side of the call; your microphone is used for dictation, not as a continuous "You" meeting track yet.
+- Meeting transcription language is English (India) by default. Hinglish uses Apple's `mul-IN` locale on macOS 26+; Hindi/Hinglish replies are given in Roman Hinglish.
 - "Reply to each utterance" makes one paid API request per speaker pause. Turn it off in the Meeting Mode popover if you only want timer-based suggestions.
 - No launch-at-login, auto-update, or notarized distribution yet. The DMG is ad-hoc signed and Gatekeeper will warn on first launch.
 

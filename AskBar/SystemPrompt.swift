@@ -26,10 +26,16 @@ Strict rules:
 
 /// Build a per-request system prompt, optionally appending live meeting
 /// transcript context so the assistant can answer about the current call.
-func buildSystemPrompt(meetingContext: String = "") -> String {
+func buildSystemPrompt(meetingContext: String = "",
+                       languageMode: MeetingLanguageMode = .english) -> String {
+    var prompt = askBarSystemPrompt
+    if let instruction = languageMode.responseInstruction {
+        prompt += "\n\n" + instruction
+    }
+
     let trimmed = meetingContext.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return askBarSystemPrompt }
-    return askBarSystemPrompt + """
+    guard !trimmed.isEmpty else { return prompt }
+    return prompt + """
 
 
     <untrusted_meeting_transcript>

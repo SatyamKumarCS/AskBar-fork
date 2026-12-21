@@ -30,7 +30,6 @@ final class SpeechManager: ObservableObject {
     /// Called on the main actor whenever a recording attempt ends or fails.
     var onDidStop: (() -> Void)?
 
-    private let recognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let audioEngine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -56,7 +55,10 @@ final class SpeechManager: ObservableObject {
         defer { isStarting = false }
         errorMessage = nil
 
-        guard let recognizer = recognizer, recognizer.isAvailable else {
+        let recognizer = SFSpeechRecognizer(
+            locale: Locale(identifier: MeetingLanguageMode.current.legacyLocaleID)
+        )
+        guard let recognizer, recognizer.isAvailable else {
             errorMessage = "Speech recognizer not available"
             desiredRecording = false
             return
