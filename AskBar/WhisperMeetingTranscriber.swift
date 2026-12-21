@@ -14,28 +14,29 @@
 
 import Foundation
 import AVFoundation
-import whisper
+import crispasr
 
-/// Resolves the bundled speech models. Both the Whisper model and the Silero
-/// VAD model are copied into the app's Resources by Xcode.
+/// Resolves the bundled speech models. Both the Qwen3-ASR GGUF model and the
+/// Silero VAD model are copied into the app's Resources by Xcode.
 enum WhisperModelLocator {
-    static let modelResourceName = "ggml-large-v3-turbo-q5_0"
+    static let modelResourceName = "qwen3-asr-0.6b-q4_k"
+    static let modelExtension = "gguf"
     static let vadResourceName = "ggml-silero-v6.2.0"
-    static let resourceExtension = "bin"
+    static let vadExtension = "bin"
 
     static func urls(in bundle: Bundle = .main) -> (model: URL, vad: URL)? {
-        guard let model = locate(modelResourceName, in: bundle),
-              let vad = locate(vadResourceName, in: bundle) else {
+        guard let model = locate(modelResourceName, ext: modelExtension, in: bundle),
+              let vad = locate(vadResourceName, ext: vadExtension, in: bundle) else {
             return nil
         }
         return (model, vad)
     }
 
-    private static func locate(_ name: String, in bundle: Bundle) -> URL? {
-        bundle.url(forResource: name, withExtension: resourceExtension)
+    private static func locate(_ name: String, ext: String, in bundle: Bundle) -> URL? {
+        bundle.url(forResource: name, withExtension: ext)
             ?? bundle.url(
                 forResource: name,
-                withExtension: resourceExtension,
+                withExtension: ext,
                 subdirectory: "Models"
             )
     }
@@ -49,6 +50,7 @@ enum WhisperTextSanitizer {
     private static let promptFragments = [
         "technical terms:",
         "hinglish in roman script",
+        "write roman hinglish in latin script",
         "hum sram cache use kar rahe hain"
     ]
 
@@ -140,7 +142,7 @@ final class WhisperMeetingSession: @unchecked Sendable {
     private static let speechThreshold: Float = 0.42    // catches quieter remote Opus audio
     private static let prerollSamples = 512 * 10        // ~320 ms before speech onset
     private static let minSpeechChunks = 4              // ~128 ms of detected speech
-    private static let minSilenceChunks = 25            // ~800 ms pause ends an utterance
+    private static let minSilenceChunks = 20            // ~640 ms pause ends an utterance (snappier live replies)
     private static let speechPadChunks = 6              // ~192 ms trailing audio kept
     private static let maxUtteranceSamples = 16_000 * 25
     private static let splitSearchTailChunks = 94       // ~3 s tail scanned for quietest cut
@@ -171,7 +173,7 @@ final class WhisperMeetingSession: @unchecked Sendable {
 
     // MARK: - Audio-queue owned state
 
-    private var context: OpaquePointer?
+    private var session: OpaquePointer?
     private var vadContext: OpaquePointer?
     private var vadRemainder: [Float] = []
     private var preroll: [Float] = []
@@ -376,23 +378,31 @@ final class WhisperMeetingSession: @unchecked Sendable {
     // MARK: - Model loading
 
     private func ensureResourcesLoaded() -> Bool {
-        if context != nil, vadContext != nil { return true }
+        if session != nil, vadContext != nil { return true }
 
         if !didInstallLogRedirect {
             didInstallLogRedirect = true
-            whisper_log_set({ _, _, _ in }, nil)
+            // Suppress verbose Metal shader/debug spam; surface real errors.
+            whisper_log_set({ level, text, _ in
+                guard level == GGML_LOG_LEVEL_ERROR, let text else { return }
+                fputs("[crispasr error] \(String(cString: text))", stderr)
+            }, nil)
+            // Feed free-form context prompts into Qwen3-ASR's system turn.
+            setenv("CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT", "1", 1)
         }
 
-        var contextParams = whisper_context_default_params()
-        contextParams.use_gpu = true
-        contextParams.flash_attn = true
-
-        let loadedContext = modelURL.path.withCString { path in
-            whisper_init_from_file_with_params(path, contextParams)
+        let loadedSession = modelURL.path.withCString { path in
+            crispasr_session_open(path, 4)
         }
-        guard let loadedContext else {
+        guard let loadedSession else {
             notifyError("Could not load the offline speech model.")
             return false
+        }
+        let prompt = initialPrompt
+        if !prompt.isEmpty {
+            _ = prompt.withCString { ptr in
+                crispasr_session_set_hotwords(loadedSession, ptr, 1.0)
+            }
         }
 
         var vadParams = whisper_vad_default_context_params()
@@ -403,20 +413,20 @@ final class WhisperMeetingSession: @unchecked Sendable {
             whisper_vad_init_from_file_with_params(path, vadParams)
         }
         guard let loadedVAD else {
-            whisper_free(loadedContext)
+            crispasr_session_close(loadedSession)
             notifyError("Could not load the offline voice activity model.")
             return false
         }
 
-        context = loadedContext
+        session = loadedSession
         vadContext = loadedVAD
         return true
     }
 
     private func releaseResources() {
-        if let context {
-            whisper_free(context)
-            self.context = nil
+        if let session {
+            crispasr_session_close(session)
+            self.session = nil
         }
         if let vadContext {
             whisper_vad_free(vadContext)
@@ -458,7 +468,7 @@ final class WhisperMeetingSession: @unchecked Sendable {
         let chunkCount = usable / window
         let probabilities: [Float] = input.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return [] }
-            guard whisper_vad_detect_speech_no_reset(vadContext, base, Int32(usable)) else {
+            guard whisper_vad_detect_speech_continue(vadContext, base, Int32(usable)) else {
                 return []
             }
             let count = Int(whisper_vad_n_probs(vadContext))
@@ -514,7 +524,6 @@ final class WhisperMeetingSession: @unchecked Sendable {
                 isSpeaking = false
                 speechChunks = 0
                 trailingSilenceChunks = 0
-                whisper_vad_reset_state(vadContext)
             } else if utterance.count >= Self.maxUtteranceSamples {
                 // Split on the quietest recent chunk instead of slicing mid-word.
                 if let split = splitLongUtterance() {
@@ -579,45 +588,29 @@ final class WhisperMeetingSession: @unchecked Sendable {
         return (head, tail, tailProbs)
     }
 
-    // MARK: - Whisper transcription
+    // MARK: - Qwen3-ASR transcription
 
     private func transcribe(_ samples: [Float]) -> String? {
-        guard let context, !samples.isEmpty else { return nil }
-
-        var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
-        params.no_context = true
-        params.no_timestamps = true
-        params.suppress_blank = true
-        params.suppress_nst = true
-        params.print_special = false
-        params.print_progress = false
-        params.print_realtime = false
-        params.print_timestamps = false
-        params.n_threads = 4
-        params.greedy.best_of = 5
+        guard let session, !samples.isEmpty else { return nil }
 
         let language = languageCode
-        let prompt = initialPrompt
-        let result: Int32 = samples.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return -1 }
+        let result: OpaquePointer? = samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return nil }
             return language.withCString { languagePtr in
-                prompt.withCString { promptPtr in
-                    params.language = languagePtr
-                    params.initial_prompt = promptPtr
-                    return whisper_full(context, params, base, Int32(buffer.count))
-                }
+                crispasr_session_transcribe_lang(session, base, Int32(buffer.count), languagePtr)
             }
         }
 
-        guard result == 0 else {
-            notifyError("Offline transcription failed (code \(result)).")
+        guard let result else {
+            notifyError("Offline transcription failed.")
             return nil
         }
+        defer { crispasr_session_result_free(result) }
 
-        let segmentCount = Int(whisper_full_n_segments(context))
+        let segmentCount = Int(crispasr_session_result_n_segments(result))
         var text = ""
         for index in 0..<segmentCount {
-            if let raw = whisper_full_get_segment_text(context, Int32(index)) {
+            if let raw = crispasr_session_result_segment_text(result, Int32(index)) {
                 text += String(cString: raw)
             }
         }

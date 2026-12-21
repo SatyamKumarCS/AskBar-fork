@@ -32,7 +32,20 @@ extension AIServiceProtocol {
 enum AIServiceFactory {
     /// Long enough for reasoning models to emit a first token, short enough
     /// that a dead connection does not hang the bar forever.
+    /// Long enough for reasoning models to emit a first token, short enough
+    /// that a dead connection does not hang the bar forever.
     static let requestTimeout: TimeInterval = 120
+
+    /// Shared session tuned for low-latency SSE streaming across consecutive
+    /// meeting turns (keeps TLS/HTTP-2 connections warm).
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = requestTimeout
+        config.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: config)
+    }()
 
     static func make(for provider: AIProvider) -> AIServiceProtocol {
         switch provider {

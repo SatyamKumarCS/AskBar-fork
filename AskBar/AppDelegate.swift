@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item.menu = menu
         self.statusItem = item
 
+        // Pick the first provider that already has an API key saved.
+        AIProvider.syncSelectedProvider()
+
         // Floating window
         let controller = FloatingWindowController()
         self.floatingWindowController = controller

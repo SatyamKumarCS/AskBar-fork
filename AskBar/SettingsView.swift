@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(MeetingLanguageMode.defaultsKey) private var meetingLanguageRaw: String = MeetingLanguageMode.english.rawValue
     @StateObject private var meetingCapture = MeetingAudioCapture.shared
     @ObservedObject private var hotkeyStore = HotkeyStore.shared
+    @ObservedObject private var resumeStore = ResumeStore.shared
     @State private var screenPermissionGranted: Bool?
 
     private var selectedProvider: Binding<AIProvider> {
@@ -43,6 +44,8 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             meetingTab
                 .tabItem { Label("Meeting", systemImage: "person.wave.2") }
+            resumeTab
+                .tabItem { Label("Resume", systemImage: "doc.text") }
             keysTab
                 .tabItem { Label("API Keys", systemImage: "key.fill") }
             aboutTab
@@ -168,6 +171,69 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    private var resumeTab: some View {
+        Form {
+            Section("Resume") {
+                if resumeStore.hasResume {
+                    HStack {
+                        Image(systemName: "doc.text.fill")
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(resumeStore.fileName)
+                                .font(.system(size: 12, weight: .medium))
+                            Text("\(resumeStore.resumeText.count) characters loaded locally (up to \(ResumeStore.maxPromptCharacters) sent per request)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Replace…") {
+                            resumeStore.chooseAndImportResume()
+                        }
+                        Button("Remove", role: .destructive) {
+                            resumeStore.removeResume()
+                        }
+                    }
+                    ScrollView {
+                        Text(resumeStore.resumeText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .frame(height: 180)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05))
+                    )
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("No resume uploaded yet.")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Upload a PDF, TXT, MD, or RTF resume. Only extracted text is stored locally under Application Support and included silently as context when answering questions.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Upload Resume…") {
+                            resumeStore.chooseAndImportResume()
+                        }
+                    }
+                }
+                if !resumeStore.lastError.isEmpty {
+                    Text(resumeStore.lastError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+            Section("Target role & notes (optional)") {
+                TextEditor(text: $resumeStore.roleNotes)
+                    .font(.system(size: 12))
+                    .frame(height: 96)
+                Text("Add the role, company, or topics to emphasize. Saved automatically on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
     private var meetingTab: some View {
         Form {
             Section("Permissions") {
@@ -219,7 +285,7 @@ struct SettingsView: View {
                         await meetingCapture.startCapture()
                     }
                 }
-                Text("English is primary. Hinglish uses Apple’s mixed Indian locale on macOS 26+; Hindi/Hinglish replies are given in Roman Hinglish.")
+                Text("English is primary. Hinglish uses Qwen3-ASR with a Roman-script prompt; Hindi/Hinglish replies are given in Roman Hinglish.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 LabeledContent("Transcription engine", value: meetingCapture.transcriptionEngineName)
@@ -397,6 +463,7 @@ private struct SuggestionHotkeyRow: View {
 private struct APIKeyRow: View {
     let provider: AIProvider
     @State private var key: String = ""
+    @State private var hasLoadedKey = false
     @State private var selectedModel: String = ""
     @State private var saveTask: Task<Void, Never>?
     @State private var isTesting = false
@@ -418,6 +485,7 @@ private struct APIKeyRow: View {
                     .disabled(isTesting)
                     .onSubmit { saveKey() }
                     .onChange(of: key) { _, newValue in
+                        guard hasLoadedKey else { return }
                         resetTestResult()
                         // Debounce Keychain writes while the user is typing.
                         saveTask?.cancel()
@@ -426,6 +494,7 @@ private struct APIKeyRow: View {
                             try? await Task.sleep(for: .milliseconds(450))
                             guard !Task.isCancelled else { return }
                             APIKeyStore.setKey(value, for: provider)
+                            AIProvider.syncSelectedProvider()
                         }
                     }
                 Text("Stored in the macOS Keychain")
@@ -491,6 +560,7 @@ private struct APIKeyRow: View {
             } else {
                 selectedModel = provider.defaultModel
             }
+            DispatchQueue.main.async { hasLoadedKey = true }
         }
         .onDisappear {
             testTask?.cancel()
@@ -540,5 +610,6 @@ private struct APIKeyRow: View {
         saveTask?.cancel()
         saveTask = nil
         APIKeyStore.setKey(key, for: provider)
+        AIProvider.syncSelectedProvider()
     }
 }

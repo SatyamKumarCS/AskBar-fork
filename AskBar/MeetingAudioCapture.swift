@@ -59,7 +59,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     @Published var lastError: String = ""
     @Published private(set) var isStarting: Bool = false
     @Published private(set) var isCapturingAllAudio: Bool = false
-    @Published private(set) var transcriptionEngineName: String = "Whisper (offline)"
+    @Published private(set) var transcriptionEngineName: String = "Qwen3-ASR (offline)"
 
     /// Fires once per finalized utterance. Used by the UI to drive the
     /// chat-style auto-send.
@@ -238,7 +238,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         guard isCapturing, desiredCapturing else { return }
         let generation = recognitionGeneration
 
-        transcriptionEngineName = "Whisper (offline)"
+        transcriptionEngineName = "Qwen3-ASR (offline)"
 
         guard let assets = WhisperModelLocator.urls() else {
             lastError = "Offline speech model missing from the app bundle."

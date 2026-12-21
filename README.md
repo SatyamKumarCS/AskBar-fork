@@ -24,9 +24,10 @@ All releases: <https://github.com/aryankinha/AskBar/releases>
 - Type **or** speak (built-in speech recognition, auto-stop on silence, auto-send on stop)
 - 6 providers: Claude, OpenAI, Groq, Gemini, OpenRouter, NVIDIA — with per-provider model picker
 - Streaming token-by-token responses
-- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it offline with a bundled `whisper.cpp` (`large-v3-turbo` q5_0) + Silero VAD engine (zero extra downloads), and replies to each utterance inline in a unified chat thread. Optional auto-suggest on a timer.
+- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it offline with a bundled `CrispASR` (`Qwen3-ASR-0.6B` Q4_K) + Silero VAD engine (zero extra downloads), and replies to each utterance inline in a unified chat thread. Optional auto-suggest on a timer.
+- **Resume & role notes**: upload a PDF/TXT/MD/RTF resume in **Settings → Resume** (extracted text stays local under Application Support) and add optional target-role notes so replies stay grounded in your background.
 - Hotkey-driven **Reply / Recap / Follow-up** modes while Meeting Mode is listening, with speaker-labelled, timestamped live transcript. Shortcuts are editable in Settings; defaults are ⌥Space, ⌥R, and ⌥F.
-- One scrolling thread for you / AI / them / auto-suggestions (the thread is visual: each request is currently independent)
+- One scrolling thread for you / AI / them / auto-suggestions (keeps recent Q&A turns as conversation memory for follow-ups)
 
 ## Requirements
 
@@ -95,15 +96,14 @@ Each provider row has a **Test connection** button. It saves the key, sends one 
 ## Privacy
 
 - **API keys** live in the Keychain and are sent only to the provider you select.
-- **Voice input** uses Apple's speech recognition. **Meeting Mode** runs 100% locally via the bundled `whisper.cpp` + Silero VAD models — no meeting audio is sent to a speech server.
+- **Voice input** uses Apple's speech recognition. **Meeting Mode** runs 100% locally via the bundled `CrispASR` + `Qwen3-ASR-0.6B` + Silero VAD models — no meeting audio is sent to a speech server.
 - **Meeting Mode** captures call audio through ScreenCaptureKit. If none of the supported call apps is running, it falls back to all system audio on the display; the UI shows a warning when that happens. AskBar excludes its own windows and audio from capture.
 - **Prompts and meeting context** are sent to the selected AI provider (Claude, OpenAI, Groq, Gemini, OpenRouter, or NVIDIA).
 
 ## Known limitations
 
-- Requests are independent: the on-screen thread is visual and does not send prior turns as conversation history.
 - Meeting Mode transcribes the other side of the call; your microphone is used for dictation, not as a continuous "You" meeting track yet.
-- Meeting transcription language is English (India) by default. Hinglish uses Apple's `mul-IN` locale on macOS 26+; Hindi/Hinglish replies are given in Roman Hinglish.
+- Meeting transcription language is English (India) by default. Hinglish uses Qwen3-ASR with an English prefill and Roman-script context prompt; Hindi/Hinglish replies are given in Roman Hinglish.
 - "Reply to each utterance" makes one paid API request per speaker pause. Turn it off in the Meeting Mode popover if you only want timer-based suggestions.
 - No launch-at-login, auto-update, or notarized distribution yet. The DMG is ad-hoc signed and Gatekeeper will warn on first launch.
 

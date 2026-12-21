@@ -11,16 +11,16 @@ struct MeetingLanguageModeTests {
         #expect(!MeetingLanguageMode.english.isHindiFamily)
     }
 
-    @Test func hinglishUsesHindiWhisperTokenizerWithRomanPrompt() {
-        #expect(MeetingLanguageMode.hinglish.whisperLanguageCode == "hi")
-        #expect(MeetingLanguageMode.hinglish.whisperInitialPrompt.contains("Roman script"))
+    @Test func hinglishUsesEnglishPrefillWithRomanPrompt() {
+        #expect(MeetingLanguageMode.hinglish.whisperLanguageCode == "en")
+        #expect(MeetingLanguageMode.hinglish.whisperInitialPrompt.contains("Roman Hinglish"))
         #expect(MeetingLanguageMode.hinglish.legacyLocaleID == "en-IN")
         #expect(MeetingLanguageMode.hinglish.isHindiFamily)
     }
 
-    @Test func hindiUsesHindiWhisperTokenizerWithRomanPrompt() {
+    @Test func hindiUsesHindiLanguageCodeWithRomanPrompt() {
         #expect(MeetingLanguageMode.hindi.whisperLanguageCode == "hi")
-        #expect(MeetingLanguageMode.hindi.whisperInitialPrompt.contains("Roman script"))
+        #expect(MeetingLanguageMode.hindi.whisperInitialPrompt.contains("Roman Hinglish"))
         #expect(MeetingLanguageMode.hindi.legacyLocaleID == "hi-IN")
         #expect(MeetingLanguageMode.hindi.isHindiFamily)
     }

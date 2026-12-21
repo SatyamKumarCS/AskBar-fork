@@ -41,9 +41,12 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
             }
         ))
         host.translatesAutoresizingMaskIntoConstraints = false
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = host
         panel.delegate = self
         panel.setContentSize(NSSize(width: defaultWidth, height: collapsedHeight))
+        panel.invalidateShadow()
         restorePosition()
 
         terminationObserver = NotificationCenter.default.addObserver(
@@ -92,6 +95,7 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
             animate(to: target)
         } else {
             panel.setFrame(target, display: true)
+            panel.invalidateShadow()
         }
     }
 
@@ -103,6 +107,7 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
             panel.animator().setFrame(frame, display: true)
         } completionHandler: { [weak self] in
             self?.isAnimatingFrame = false
+            self?.panel.invalidateShadow()
         }
     }
 

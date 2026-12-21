@@ -35,12 +35,13 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Language code passed to Whisper. Hinglish and Hindi both use the Hindi
-    /// tokenizer; the initial prompt keeps mixed speech in Roman script.
+    /// Language code passed to Qwen3-ASR. English and Hinglish both use `"en"`
+    /// so mixed Hindi/English stays in Roman script (verified in local
+    /// benchmarks); pure Hindi uses `"hi"`.
     var whisperLanguageCode: String {
         switch self {
-        case .english: return "en"
-        case .hinglish, .hindi: return "hi"
+        case .english, .hinglish: return "en"
+        case .hindi: return "hi"
         }
     }
 
@@ -52,7 +53,7 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         case .english:
             return "Technical terms: \(terms)"
         case .hinglish, .hindi:
-            return "Hinglish in Roman script. Hinglish: hum SRAM cache use kar rahe hain, LangChain aur LangGraph se agent workflow bana hai, deployment Kubernetes par hoga. Technical terms: \(terms)"
+            return "Write Roman Hinglish in Latin script. Technical terms: \(terms)"
         }
     }
 

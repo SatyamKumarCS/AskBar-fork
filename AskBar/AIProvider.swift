@@ -90,4 +90,34 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
     }
 
     static let selectedProviderDefaultsKey = "selectedProvider"
+
+    /// Returns the stored provider if it has a saved API key; otherwise falls
+    /// back to the first provider with a saved key so users never have to
+    /// switch manually after entering a single key.
+    static func preferredProvider(
+        defaults: UserDefaults = .standard,
+        keyLookup: (AIProvider) -> String? = { APIKeyStore.key(for: $0) }
+    ) -> AIProvider {
+        let stored = defaults.string(forKey: selectedProviderDefaultsKey)
+            .flatMap(AIProvider.init(rawValue:))
+        if let stored, keyLookup(stored) != nil {
+            return stored
+        }
+        if let firstConfigured = AIProvider.allCases.first(where: { keyLookup($0) != nil }) {
+            return firstConfigured
+        }
+        return stored ?? .claude
+    }
+
+    @discardableResult
+    static func syncSelectedProvider(
+        defaults: UserDefaults = .standard,
+        keyLookup: (AIProvider) -> String? = { APIKeyStore.key(for: $0) }
+    ) -> AIProvider {
+        let chosen = preferredProvider(defaults: defaults, keyLookup: keyLookup)
+        if defaults.string(forKey: selectedProviderDefaultsKey) != chosen.rawValue {
+            defaults.set(chosen.rawValue, forKey: selectedProviderDefaultsKey)
+        }
+        return chosen
+    }
 }

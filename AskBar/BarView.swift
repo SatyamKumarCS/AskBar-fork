@@ -38,7 +38,7 @@ struct BarView: View {
     @FocusState private var composerFocused: Bool
 
     private var selectedProvider: AIProvider {
-        AIProvider(rawValue: selectedProviderRaw) ?? .claude
+        AIProvider.preferredProvider()
     }
 
     private var meetingLanguageMode: MeetingLanguageMode {
@@ -73,7 +73,7 @@ struct BarView: View {
     // MARK: Layout
     private let collapsedHeight: CGFloat = 60
     private let expandedHeight: CGFloat = 480
-    private let barWidth: CGFloat = 612
+    private let barWidth: CGFloat = 620
 
     private var isExpanded: Bool {
         isLoading || !messages.isEmpty
@@ -91,7 +91,7 @@ struct BarView: View {
         .frame(maxHeight: expandedHeight)
         .background(barBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: Color.black.opacity(0.25), radius: 20, x: 0, y: 8)
+        .overlay(barBorderOverlay)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isExpanded)
         .onChange(of: isExpanded) { _, exp in onExpansionChange(exp) }
         .onChange(of: meetingModeCapture.isCapturing) { _, capturing in
@@ -118,6 +118,7 @@ struct BarView: View {
             }
         }
         .onAppear {
+            AIProvider.syncSelectedProvider()
             DispatchQueue.main.async { composerFocused = true }
         }
         .onReceive(meetingModeCapture.utterancePublisher) { handleIncomingUtterance($0) }
@@ -142,12 +143,16 @@ struct BarView: View {
     }
 
     private var barBackground: some View {
-        ZStack {
-            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(meetingModeCapture.isCapturing ? Color.green.opacity(0.45) : Color.white.opacity(0.08),
-                        lineWidth: meetingModeCapture.isCapturing ? 1.2 : 1)
-        }
+        VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+    }
+
+    private var barBorderOverlay: some View {
+        let color: Color = meetingModeCapture.isCapturing
+            ? Color.green.opacity(0.55)
+            : Color.primary.opacity(0.14)
+        let width: CGFloat = meetingModeCapture.isCapturing ? 1.25 : 0.75
+        return RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(color, lineWidth: width)
     }
 
     private var escapeMonitor: some View {
@@ -221,31 +226,7 @@ struct BarView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 4)
             ForEach(AIProvider.allCases) { provider in
-                Button {
-                    selectedProviderRaw = provider.rawValue
-                    providerPopoverOpen = false
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: provider.iconName).frame(width: 16)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(provider.displayName).font(.system(size: 12, weight: .medium))
-                            Text(provider.selectedModel)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if provider == selectedProvider {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                providerPopoverRow(provider)
             }
             Divider().padding(.top, 4)
             Text("Change models in Settings → API Keys")
@@ -254,6 +235,42 @@ struct BarView: View {
                 .padding(10)
         }
         .frame(width: 240)
+    }
+
+    private func providerPopoverRow(_ provider: AIProvider) -> some View {
+        let hasKey = APIKeyStore.key(for: provider) != nil
+        return Button {
+            selectedProviderRaw = provider.rawValue
+            providerPopoverOpen = false
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: provider.iconName).frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(provider.displayName).font(.system(size: 12, weight: .medium))
+                        if hasKey {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    Text(hasKey ? provider.selectedModel : "No API key")
+                        .font(.system(size: 10))
+                        .foregroundStyle(hasKey ? Color.secondary : Color.secondary.opacity(0.65))
+                }
+                Spacer()
+                if provider == selectedProvider {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.tint)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Meeting pill
@@ -715,11 +732,16 @@ struct BarView: View {
         guard !isLoading else { return }
         let latestUtterance = messages.last(where: { $0.role == .speaker })?.text ?? ""
         let context = meetingModeCapture.getContextForPrompt()
+        let history = ConversationMemory.format(messages)
+        let resume = ResumeStore.shared
         appendUserAndStreamReply(prompt: mode.userPrompt(latestUtterance: latestUtterance),
                                  role: .autoSuggestion,
                                  hideUserBubble: true,
                                  systemPromptOverride: buildSystemPrompt(meetingContext: context,
-                                                                          languageMode: meetingLanguageMode))
+                                                                          languageMode: meetingLanguageMode,
+                                                                          resumeContext: resume.promptResumeContext,
+                                                                          roleNotes: resume.promptRoleNotes,
+                                                                          conversationHistory: history))
     }
 
     private func sendAutoSuggestion() {
@@ -735,6 +757,7 @@ struct BarView: View {
                                           role: ConversationRole,
                                           hideUserBubble: Bool,
                                           systemPromptOverride: String? = nil) {
+        let history = ConversationMemory.format(messages)
         if !hideUserBubble {
             messages.append(ConversationMessage(role: .user,
                                                 text: prompt,
@@ -756,8 +779,12 @@ struct BarView: View {
             systemPrompt = systemPromptOverride
         } else {
             let meetingContext = meetingModeCapture.isCapturing ? meetingModeCapture.getContextForPrompt() : ""
+            let resume = ResumeStore.shared
             systemPrompt = buildSystemPrompt(meetingContext: meetingContext,
-                                             languageMode: meetingLanguageMode)
+                                             languageMode: meetingLanguageMode,
+                                             resumeContext: resume.promptResumeContext,
+                                             roleNotes: resume.promptRoleNotes,
+                                             conversationHistory: history)
         }
 
         let task = Task { @MainActor in
@@ -798,6 +825,7 @@ struct BarView: View {
         guard !trimmed.isEmpty else { return }
 
         // Always append a speaker bubble so the user sees what was heard.
+        let history = ConversationMemory.format(messages)
         messages.append(ConversationMessage(role: .speaker,
                                             text: trimmed,
                                             isStreaming: false,
@@ -817,9 +845,13 @@ struct BarView: View {
         let id = aiMsg.id
         activeStreamIDs.insert(id)
         let provider = selectedProvider
-        let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a brief, direct reply I can say back."
+        let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a clear, simple reply I can say back."
+        let resume = ResumeStore.shared
         let systemPrompt = buildSystemPrompt(meetingContext: meetingModeCapture.getContextForPrompt(),
-                                             languageMode: meetingLanguageMode)
+                                             languageMode: meetingLanguageMode,
+                                             resumeContext: resume.promptResumeContext,
+                                             roleNotes: resume.promptRoleNotes,
+                                             conversationHistory: history)
 
         let task = Task { @MainActor in
             defer {

@@ -33,7 +33,7 @@ struct GeminiService: AIServiceProtocol {
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (lineStream, _) = try await URLSession.shared.streamLines(for: req)
+        let (lineStream, _) = try await AIServiceFactory.session.streamLines(for: req)
 
         return AsyncThrowingStream { continuation in
             let task = Task {

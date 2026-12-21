@@ -37,6 +37,25 @@ struct AIProviderTests {
         #expect(provider.selectedModel == model)
     }
 
+    @Test func preferredProviderAutoSelectsFirstConfiguredKey() throws {
+        let suiteName = "AskBarProviderTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(AIProvider.claude.rawValue, forKey: AIProvider.selectedProviderDefaultsKey)
+        let resolved = AIProvider.syncSelectedProvider(defaults: defaults) { provider in
+            provider == .groq ? "gsk_test" : nil
+        }
+        #expect(resolved == .groq)
+        #expect(defaults.string(forKey: AIProvider.selectedProviderDefaultsKey) == AIProvider.groq.rawValue)
+
+        // Keeps the stored provider when it also has a key.
+        let kept = AIProvider.syncSelectedProvider(defaults: defaults) { provider in
+            (provider == .groq || provider == .gemini) ? "key" : nil
+        }
+        #expect(kept == .groq)
+    }
+
     private func restore(_ value: String?, forKey key: String) {
         if let value {
             UserDefaults.standard.set(value, forKey: key)
