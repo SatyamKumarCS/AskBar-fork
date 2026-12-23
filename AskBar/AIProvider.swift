@@ -12,6 +12,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
     case gemini
     case openrouter
     case nvidia
+    case deepseek
 
     var id: String { rawValue }
 
@@ -23,6 +24,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .gemini: return "Gemini"
         case .openrouter: return "OpenRouter"
         case .nvidia: return "NVIDIA"
+        case .deepseek: return "DeepSeek"
         }
     }
 
@@ -34,6 +36,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .gemini: return "diamond.fill"
         case .openrouter: return "arrow.triangle.branch"
         case .nvidia: return "cpu"
+        case .deepseek: return "fish.fill"
         }
     }
 
@@ -48,6 +51,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .gemini: return "gemini-4-hydrogen"
         case .openrouter: return "meta-llama/llama-3.3-70b-instruct"
         case .nvidia: return "nvidia/nemotron-3.5-lightning-30b-a3b"
+        case .deepseek: return "deepseek-flash"
         }
     }
 
@@ -67,6 +71,9 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .nvidia:
             return ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b",
                     "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro"]
+        case .deepseek:
+            // Flash (V4.1) is fast and reads images; V4 Pro is stronger, text only.
+            return ["deepseek-flash", "deepseek-v4-pro"]
         }
     }
 
@@ -83,6 +90,8 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
             return ["google/gemma-3-27b-it", "google/gemini-4-neon", "openai/gpt-6.2-astra"]
         case .nvidia:
             return []
+        case .deepseek:
+            return ["deepseek-flash"]
         }
     }
 

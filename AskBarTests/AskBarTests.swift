@@ -9,6 +9,6 @@ import Testing
 @MainActor
 struct AskBarModuleTests {
     @Test func moduleExposesAllProviders() {
-        #expect(AIProvider.allCases.count == 6)
+        #expect(AIProvider.allCases.count == 7)
     }
 }

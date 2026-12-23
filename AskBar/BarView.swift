@@ -989,6 +989,8 @@ struct BarView: View {
         let attachImage = provider.selectedModelSupportsImages
         let resume = ResumeStore.shared
         let requestStartNs = DispatchTime.now().uptimeNanoseconds
+        // Handshake with the AI host while the screen is captured and OCR'd.
+        AIServiceFactory.prewarmConnection(for: provider)
 
         let task = Task { @MainActor in
             defer {
@@ -1014,9 +1016,9 @@ struct BarView: View {
                                                                roleNotes: resume.promptRoleNotes,
                                                                projectContext: projectContext)
                 let service = AIServiceFactory.make(for: provider)
-                let stream = try await service.send(prompt: prompt,
-                                                    systemPrompt: systemPrompt,
-                                                    imageJPEG: attachImage ? capture.jpeg : nil)
+                let stream = try await service.solveScreen(prompt: prompt,
+                                                           systemPrompt: systemPrompt,
+                                                           imageJPEG: attachImage ? capture.jpeg : nil)
                 var loggedFirstToken = false
                 for try await chunk in stream {
                     if Task.isCancelled { break }

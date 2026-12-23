@@ -6,7 +6,7 @@ import Foundation
 @MainActor
 struct AIProviderTests {
     @Test func everyProviderHasASelectableDefault() {
-        #expect(AIProvider.allCases.count == 6)
+        #expect(AIProvider.allCases.count == 7)
         for provider in AIProvider.allCases {
             #expect(!provider.defaultModel.isEmpty)
             #expect(provider.availableModels.contains(provider.defaultModel),
