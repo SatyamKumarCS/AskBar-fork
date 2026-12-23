@@ -1,6 +1,6 @@
 # AskBar
 
-A native macOS menu-bar AI assistant. Summon a floating bar from anywhere with **⌘⇧Space**, type or speak, and get streaming responses from Claude, ChatGPT, Groq, Gemini, OpenRouter, or NVIDIA. Includes a **Meeting Mode** that listens to call audio (Zoom, Google Meet, Teams, Webex, Safari, Chrome) and replies inline as the other speaker talks, plus **Solve the screen** (**⌥⇧S**) for the question in front of you and **Projects** so "explain your project" answers come from your own code.
+A native macOS menu-bar AI assistant. Summon a floating bar from anywhere with **⌘⇧Space**, type or speak, and get streaming responses from Claude, ChatGPT, Groq, Gemini, OpenRouter, NVIDIA, or DeepSeek. Includes a **Meeting Mode** that listens to call audio (Zoom, Google Meet, Teams, Webex, Safari, Chrome) and replies inline as the other speaker talks, plus **Solve the screen** (**⌥⇧S**) for the question in front of you and **Projects** so "explain your project" answers come from your own code.
 
 ## Download
 
@@ -21,15 +21,19 @@ All releases: <https://github.com/aryankinha/AskBar/releases>
 - Lives in the menu bar — no Dock icon
 - Global hotkey: **⌘⇧Space** from any app (uses Carbon API — no Accessibility permission needed)
 - Voice session shortcut: **⌘⇧V** opens AskBar and starts dictation
-- Floating, draggable, resizable bar (remembers position, width and answer height; auto-recovers if dragged off-screen)
+- Floating, draggable, resizable bar (remembers position, width and answer height; auto-recovers if dragged off-screen), with a **≡ drag handle** on the left
+- **Minimise / restore**: the chevron in the conversation header shrinks the bar back to one line without losing the answer; an **Answer** pill brings it back (spinner while a reply is written, a dot when a new one arrived)
 - **Double-tap ⌘** hides / shows the bar without losing the conversation (optional; needs Input Monitoring)
 - Type **or** speak (built-in speech recognition, auto-stop on silence, auto-send on stop)
-- 6 providers: Claude, OpenAI, Groq, Gemini, OpenRouter, NVIDIA — with per-provider model picker
+- 7 providers: Claude, OpenAI, Groq, Gemini, OpenRouter, NVIDIA, DeepSeek — with per-provider model picker. Groq's gpt-oss models and DeepSeek reason lightly for live replies (fast first word) and harder for solve-the-screen; rate-limited (429) requests are retried automatically after the wait the provider asks for.
 - Streaming token-by-token responses, with inline markdown and code blocks that have a **Copy** button
 - **Solve the screen**: the camera button or **⌥⇧S** captures the display in memory (AskBar's own windows excluded), reads it with on-device OCR, and answers the question on it — code with approach and complexity, MCQs, SQL, aptitude. The screenshot is attached only for models that accept images; other models get the OCR text. The shortcut is editable in Settings.
 - **Projects**: add a GitHub repo (public, or private with a token) or a local folder in **Settings → Projects**, optionally let the AI write a one-time project brief, and questions about that project are answered from its real files (with a *Where:* pointer to the file, function and line). Questions that aren't about a project add nothing to the request.
 - **Hidden from screen sharing**: every AskBar window — the bar, Settings, popovers, menus and tooltips — is excluded from screenshots, recordings and screen shares.
-- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it offline with a bundled `CrispASR` (`Qwen3-ASR-0.6B` Q4_K) + Silero VAD engine (zero extra downloads), and replies to each utterance inline in a unified chat thread. Optional auto-suggest on a timer.
+- **Meeting Mode**: captures system audio from call apps via `ScreenCaptureKit`, transcribes it offline with a bundled `CrispASR` (`Qwen3-ASR-0.6B` Q4_K) + Silero VAD engine (zero extra downloads), and replies to each utterance inline in a unified chat thread. If the speaker only paused mid-question, the next fragment is merged into the same bubble and the whole question is answered. Optional auto-suggest on a timer.
+- **Alternative transcription engine** (Settings → Meeting → *Transcription accuracy*): **Groq → WhisperKit** sends each utterance found by the Silero VAD to Groq `whisper-large-v3` (free API key), then on-device WhisperKit `large-v3-turbo` (one-time ≈ 630 MB download), and falls back to the offline Qwen3-ASR result — so technical terms like SRAM / DRAM come out right. The offline engine stays the default.
+- **Hinglish converter**: in Hinglish mode, any Devanagari in the meeting transcript is converted on-device to everyday Roman Hinglish ("अब रिलोकेट कर लोगे" → "ab riloket kar loge"); Hindi mode keeps Devanagari. Replies are never written in Devanagari.
+- **Technical vocabulary**: one list of interview terms (memory/OS, networking, databases, DSA, web/cloud, AI/ML) biases dictation, the offline engine and Whisper toward the right spelling of spoken acronyms.
 - **Resume & role notes**: upload a PDF/TXT/MD/RTF resume in **Settings → Resume** (extracted text stays local under Application Support) and add optional target-role notes so replies stay grounded in your background.
 - Hotkey-driven **Reply / Recap / Follow-up** modes while Meeting Mode is listening, with speaker-labelled, timestamped live transcript. Shortcuts are editable in Settings; defaults are ⌥Space, ⌥R, and ⌥F.
 - One scrolling thread for you / AI / them / auto-suggestions (keeps recent Q&A turns as conversation memory for follow-ups)
@@ -53,7 +57,7 @@ xcodebuild -project AskBar.xcodeproj -scheme AskBar -configuration Release build
 xcodebuild -project AskBar.xcodeproj -scheme AskBar -destination 'platform=macOS' test
 ```
 
-The unit suite covers provider catalogs, SSE/error parsing, Keychain storage and migration, hotkeys, system prompts, project context routing, transcript buffering, window geometry, and PCM audio conversion. ScreenCaptureKit, TCC prompts, and real microphone input are not exercised by automated tests.
+The unit suite covers provider catalogs, SSE/error parsing, rate-limit retries, Keychain storage and migration, transcription engine helpers (Groq key check, WAV encoding, hallucination guard), the Hinglish converter, question merging, hotkeys, system prompts, project context routing, transcript buffering, window geometry, and PCM audio conversion. ScreenCaptureKit, TCC prompts, and real microphone input are not exercised by automated tests.
 
 ## Package as DMG
 
@@ -99,24 +103,33 @@ The script creates an **AskBar Local Signing** certificate in your login keychai
    - Gemini — https://aistudio.google.com/app/apikey
    - OpenRouter — https://openrouter.ai/keys
    - NVIDIA — https://build.nvidia.com/
+   - DeepSeek — https://platform.deepseek.com/api_keys
 
 Keys are stored in the **macOS Keychain**, not in the preferences file. Keys written by older AskBar builds are migrated automatically the first time they are read.
 
 Each provider row has a **Test connection** button. It saves the key, sends one tiny request using the selected model, and reports whether the key/model work before you rely on them in a meeting.
 
+### Optional: more accurate meeting transcription
+
+1. Settings → **Meeting** → *Transcription accuracy* → set **Meeting transcription engine** to **Groq → WhisperKit**.
+2. Paste a Groq key (starts with `gsk_`, free at https://console.groq.com/keys). Leave the field empty to reuse the Groq provider key from the API Keys tab. The key is stored in the Keychain.
+3. Optionally click **Download** to get the on-device WhisperKit model (≈ 630 MB, saved under `~/Library/Application Support/AskBar/WhisperKit`). It is used when Groq is unavailable or rate-limited, and loads automatically when Meeting Mode starts.
+
+The section shows the Groq status and which engine transcribed the last question. Without a Groq key or the WhisperKit model, the engine falls back to the offline Qwen3-ASR transcription.
+
 ## Privacy
 
 - **API keys** live in the Keychain and are sent only to the provider you select.
-- **Voice input** uses Apple's speech recognition. **Meeting Mode** runs 100% locally via the bundled `CrispASR` + `Qwen3-ASR-0.6B` + Silero VAD models — no meeting audio is sent to a speech server.
+- **Voice input** uses Apple's speech recognition. **Meeting Mode** runs 100% locally by default via the bundled `CrispASR` + `Qwen3-ASR-0.6B` + Silero VAD models — no meeting audio is sent to a speech server. Only if you choose the **Groq → WhisperKit** engine and a Groq key is available is the audio of each utterance sent to Groq; WhisperKit runs on-device.
 - **Meeting Mode** captures call audio through ScreenCaptureKit. If none of the supported call apps is running, it falls back to all system audio on the display; the UI shows a warning when that happens. AskBar excludes its own windows and audio from capture.
 - **Solve the screen** captures straight into memory: no file, no clipboard, no screenshot sound. Text is recognised on-device; the image is sent only to the selected provider, only for models that accept images, and is not kept after the request.
 - **Projects** are stored under Application Support. Relevant file excerpts and the project brief are sent to the selected provider only for questions about that project. The optional GitHub token lives in the Keychain.
-- **Prompts and meeting context** are sent to the selected AI provider (Claude, OpenAI, Groq, Gemini, OpenRouter, or NVIDIA).
+- **Prompts and meeting context** are sent to the selected AI provider (Claude, OpenAI, Groq, Gemini, OpenRouter, NVIDIA, or DeepSeek).
 
 ## Known limitations
 
 - Meeting Mode transcribes the other side of the call; your microphone is used for dictation, not as a continuous "You" meeting track yet.
-- Meeting transcription language is English (India) by default. Hinglish uses Qwen3-ASR with an English prefill and Roman-script context prompt; Hindi/Hinglish replies are given in Roman Hinglish.
+- Meeting transcription language is English (India) by default. Hinglish uses Qwen3-ASR with an English prefill and Roman-script context prompt (Whisper uses Hindi and the Hinglish converter); Hindi/Hinglish replies are given in Roman Hinglish.
 - "Reply to each utterance" makes one paid API request per speaker pause. Turn it off in the Meeting Mode popover if you only want timer-based suggestions.
 - No launch-at-login or auto-update yet. Release DMGs are notarized only when built with a Developer ID certificate; otherwise Gatekeeper blocks the first launch (see **Download**).
 
@@ -131,7 +144,8 @@ Each provider row has a **Test connection** button. It saves the key, sends one 
 - **Esc** — stop dictation and hide the bar
 - **Mic button** — dictate (auto-stops on silence, auto-sends after stop)
 - **Person-wave pill** — open Meeting Mode controls (listen, auto-respond per utterance, auto-suggest on a timer)
-- Drag the bar to reposition; drag its edges or the corner grip under an answer to resize. Position and size are remembered (menu → **Reset Bar Position** restores both).
+- **Chevron ⌃ / Answer pill** — minimise the conversation to the bar / bring it back
+- Drag the bar (or its **≡** handle) to reposition; drag its edges or the corner grip under an answer to resize. Position and size are remembered (menu → **Reset Bar Position** restores both).
 
 ## Releasing a new build
 
