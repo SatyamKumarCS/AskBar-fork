@@ -48,6 +48,8 @@ struct SettingsView: View {
                 .tabItem { Label("Meeting", systemImage: "person.wave.2") }
             resumeTab
                 .tabItem { Label("Resume", systemImage: "doc.text") }
+            ProjectsSettingsTab()
+                .tabItem { Label("Projects", systemImage: "folder") }
             keysTab
                 .tabItem { Label("API Keys", systemImage: "key.fill") }
             aboutTab
@@ -697,5 +699,183 @@ private struct APIKeyRow: View {
         saveTask = nil
         APIKeyStore.setKey(key, for: provider)
         AIProvider.syncSelectedProvider()
+    }
+}
+
+// MARK: - Projects tab
+
+private struct ProjectsSettingsTab: View {
+    @ObservedObject private var manager = ProjectManager.shared
+    @State private var repoURL: String = ""
+    @State private var expandedBrief: UUID?
+    @State private var githubToken: String = ""
+    @State private var hasLoadedToken = false
+    @State private var tokenSaveTask: Task<Void, Never>?
+
+    /// The provider the bar would use (falls back to one with a saved key).
+    private var provider: AIProvider { AIProvider.preferredProvider() }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Add the projects you'll be asked about and tick the ones to use. Each question automatically gets only the project it's about — by name (\u{201C}…in my credit card default project…\u{201D}) or by matching its code — so you can keep several on.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Add a project") {
+                HStack {
+                    TextField("https://github.com/you/your-repo", text: $repoURL)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addRepo)
+                    Button("Add Repo", action: addRepo)
+                        .disabled(repoURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                HStack {
+                    Button {
+                        manager.openFolderPicker()
+                    } label: {
+                        Label("Add Local Folder…", systemImage: "folder.badge.plus")
+                    }
+                    Text("For a project you're building right now — re-read on every question.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let error = manager.lastAddError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                SecureField("GitHub token (only for private repos)", text: $githubToken)
+                    .textFieldStyle(.roundedBorder)
+                    .privacySensitive()
+                    .onSubmit(saveToken)
+                    .onChange(of: githubToken) { _, _ in
+                        guard hasLoadedToken else { return }
+                        // Debounce Keychain writes while the user is typing.
+                        tokenSaveTask?.cancel()
+                        tokenSaveTask = Task {
+                            try? await Task.sleep(for: .milliseconds(450))
+                            guard !Task.isCancelled else { return }
+                            saveToken()
+                        }
+                    }
+                Text("Create a read-only token at github.com → Settings → Developer settings → Fine-grained tokens (Contents: read). Stored in the macOS Keychain.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Your projects") {
+                if manager.projects.isEmpty {
+                    Text("No projects yet.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(manager.projects) { project in
+                    projectRow(project)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            githubToken = manager.githubToken
+            DispatchQueue.main.async { hasLoadedToken = true }
+        }
+        .onDisappear {
+            if hasLoadedToken { saveToken() }
+        }
+    }
+
+    private func saveToken() {
+        tokenSaveTask?.cancel()
+        tokenSaveTask = nil
+        manager.setGitHubToken(githubToken)
+    }
+
+    @ViewBuilder
+    private func projectRow(_ project: ProjectRecord) -> some View {
+        let isBusy = manager.busy.contains(project.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    manager.toggleActive(project.id)
+                } label: {
+                    Image(systemName: manager.isActive(project.id) ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(manager.isActive(project.id) ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(manager.isActive(project.id) ? "On — used for questions about this project (click to turn off)" : "Use this project in answers")
+
+                Image(systemName: project.kind == .github ? "chevron.left.forwardslash.chevron.right" : "folder")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(project.name).font(.system(size: 12, weight: .semibold))
+                    Text(subtitle(project))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if isBusy { ProgressView().controlSize(.small) }
+                Button {
+                    Task { await manager.refresh(project.id) }
+                } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless)
+                .disabled(isBusy)
+                .help(project.kind == .github ? "Download the latest code" : "Re-read the folder")
+                Button {
+                    Task { await manager.generateBrief(project.id, provider: provider) }
+                } label: {
+                    Text(project.brief.isEmpty ? "Make Brief" : "Redo Brief")
+                }
+                .disabled(isBusy || project.fileCount == 0)
+                .help("Ask \(provider.displayName) to summarise the project for interviews")
+                Button(role: .destructive) {
+                    manager.remove(project.id)
+                } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+                .disabled(isBusy)
+                .help("Remove (deletes the downloaded copy)")
+            }
+            if let status = manager.status[project.id] {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(status.contains("fail") || status.contains("error") || status.contains("not found") ? Color.red : Color.secondary)
+            }
+            if !project.brief.isEmpty {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { expandedBrief == project.id },
+                    set: { expandedBrief = $0 ? project.id : nil }
+                )) {
+                    FormattedMessageText(text: project.brief)
+                        .padding(.top, 4)
+                } label: {
+                    Text("Project brief").font(.caption)
+                }
+            } else if project.fileCount > 0 && !isBusy {
+                Text("Tip: click “Make Brief” so “explain your project” answers are faster and more complete.")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func subtitle(_ project: ProjectRecord) -> String {
+        var parts: [String] = []
+        if project.kind == .local { parts.append("Live folder") }
+        if let branch = project.branch { parts.append(branch) }
+        if project.fileCount > 0 {
+            parts.append("\(project.fileCount) files")
+            parts.append("\(max(1, project.totalChars / 1000))K chars")
+        }
+        if let date = project.importedAt {
+            parts.append(date.formatted(.relative(presentation: .named)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func addRepo() {
+        let url = repoURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        repoURL = ""
+        Task { await manager.addGitHub(url) }
     }
 }

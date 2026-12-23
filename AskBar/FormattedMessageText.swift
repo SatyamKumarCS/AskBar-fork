@@ -5,6 +5,8 @@
 //  Renders AI replies: prose with inline markdown (**bold**, `code`, *italic*)
 //  and fenced ``` code blocks as monospaced panels with a language label and a
 //  Copy button. Works while streaming — an unterminated fence is shown as code.
+//  A trailing "Where: file — function (line N)" project pointer is shown as a
+//  separate muted line so it isn't read out as part of the answer.
 //
 
 import SwiftUI
@@ -27,6 +29,19 @@ struct FormattedMessageText: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .code(let language, let code):
                     CodeBlockView(language: language, code: code)
+                case .location(let location):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(Self.inlineMarkdown(location))
+                            .font(.system(size: 11))
+                            .textSelection(.enabled)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
                 }
             }
         }
@@ -37,6 +52,17 @@ struct FormattedMessageText: View {
     enum Segment {
         case prose(String)
         case code(language: String, code: String)
+        /// A "Where: path — function (line N)" pointer to project code.
+        case location(String)
+    }
+
+    /// Matches "Where: …", "**Where:** …", "**Where**: …" at the start of a line.
+    static func locationText(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        for prefix in ["**Where:**", "**Where**:", "Where:", "*Where:*"] where trimmed.hasPrefix(prefix) {
+            return String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
     }
 
     static func segments(of text: String) -> [Segment] {
@@ -63,6 +89,9 @@ struct FormattedMessageText: View {
                     language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                     inCode = true
                 }
+            } else if !inCode, let location = locationText(line) {
+                flushProse()
+                result.append(.location(location))
             } else if !inCode, trimmed.hasPrefix("#") {
                 // Models occasionally emit headers despite instructions: show as bold.
                 let heading = trimmed.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)

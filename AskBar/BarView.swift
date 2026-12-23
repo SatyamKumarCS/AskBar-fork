@@ -769,14 +769,20 @@ struct BarView: View {
         let context = meetingModeCapture.getContextForPrompt()
         let history = ConversationMemory.format(messages)
         let resume = ResumeStore.shared
-        appendUserAndStreamReply(prompt: mode.userPrompt(latestUtterance: latestUtterance),
+        let languageMode = meetingLanguageMode
+        let prompt = mode.userPrompt(latestUtterance: latestUtterance)
+        appendUserAndStreamReply(prompt: prompt,
                                  role: .autoSuggestion,
                                  hideUserBubble: true,
-                                 systemPromptOverride: buildSystemPrompt(meetingContext: context,
-                                                                          languageMode: meetingLanguageMode,
-                                                                          resumeContext: resume.promptResumeContext,
-                                                                          roleNotes: resume.promptRoleNotes,
-                                                                          conversationHistory: history))
+                                 projectQuery: latestUtterance.isEmpty ? prompt : latestUtterance,
+                                 systemPromptOverride: { projectContext in
+                                     buildSystemPrompt(meetingContext: context,
+                                                       languageMode: languageMode,
+                                                       resumeContext: resume.promptResumeContext,
+                                                       roleNotes: resume.promptRoleNotes,
+                                                       projectContext: projectContext,
+                                                       conversationHistory: history)
+                                 })
     }
 
     private func sendAutoSuggestion() {
@@ -788,10 +794,14 @@ struct BarView: View {
                                  hideUserBubble: true)
     }
 
+    /// `projectQuery` picks which active project (Settings → Projects), if
+    /// any, is added to the system prompt; it defaults to `prompt`.
+    /// `systemPromptOverride` receives that project context.
     private func appendUserAndStreamReply(prompt: String,
                                           role: ConversationRole,
                                           hideUserBubble: Bool,
-                                          systemPromptOverride: String? = nil) {
+                                          projectQuery: String? = nil,
+                                          systemPromptOverride: ((String) -> String)? = nil) {
         let history = ConversationMemory.format(messages)
         if !hideUserBubble {
             messages.append(ConversationMessage(role: .user,
@@ -811,18 +821,23 @@ struct BarView: View {
         let provider = selectedProvider
         let model = provider.selectedModel
         let requestStartNs = DispatchTime.now().uptimeNanoseconds
-        let systemPrompt: String
+        let makeSystemPrompt: (String) -> String
         if let systemPromptOverride {
-            systemPrompt = systemPromptOverride
+            makeSystemPrompt = systemPromptOverride
         } else {
             let meetingContext = meetingModeCapture.isCapturing ? meetingModeCapture.getContextForPrompt() : ""
             let resume = ResumeStore.shared
-            systemPrompt = buildSystemPrompt(meetingContext: meetingContext,
-                                             languageMode: meetingLanguageMode,
-                                             resumeContext: resume.promptResumeContext,
-                                             roleNotes: resume.promptRoleNotes,
-                                             conversationHistory: history)
+            let languageMode = meetingLanguageMode
+            makeSystemPrompt = { projectContext in
+                buildSystemPrompt(meetingContext: meetingContext,
+                                  languageMode: languageMode,
+                                  resumeContext: resume.promptResumeContext,
+                                  roleNotes: resume.promptRoleNotes,
+                                  projectContext: projectContext,
+                                  conversationHistory: history)
+            }
         }
+        let query = projectQuery ?? prompt
 
         let task = Task { @MainActor in
             defer {
@@ -830,6 +845,8 @@ struct BarView: View {
                 streamTasks[id] = nil
             }
             do {
+                let projectContext = await ProjectManager.shared.context(for: query, provider: provider)
+                let systemPrompt = makeSystemPrompt(projectContext)
                 let service = AIServiceFactory.make(for: provider)
                 let stream = try await service.send(prompt: prompt, systemPrompt: systemPrompt)
                 var loggedFirstToken = false
@@ -885,8 +902,6 @@ struct BarView: View {
         let model = provider.selectedModel
         let attachImage = provider.selectedModelSupportsImages
         let resume = ResumeStore.shared
-        let systemPrompt = buildScreenshotSystemPrompt(resumeContext: resume.promptResumeContext,
-                                                       roleNotes: resume.promptRoleNotes)
         let requestStartNs = DispatchTime.now().uptimeNanoseconds
 
         let task = Task { @MainActor in
@@ -908,6 +923,10 @@ struct BarView: View {
                 \(ocr.isEmpty ? "(no text recognised)" : ocr.replacingOccurrences(of: "</untrusted_screen_text>", with: ""))
                 </untrusted_screen_text>
                 """
+                let projectContext = await ProjectManager.shared.context(for: ocr, provider: provider)
+                let systemPrompt = buildScreenshotSystemPrompt(resumeContext: resume.promptResumeContext,
+                                                               roleNotes: resume.promptRoleNotes,
+                                                               projectContext: projectContext)
                 let service = AIServiceFactory.make(for: provider)
                 let stream = try await service.send(prompt: prompt,
                                                     systemPrompt: systemPrompt,
@@ -974,11 +993,8 @@ struct BarView: View {
         let transcriptReadyNs = timing?.transcriptReadyNs ?? DispatchTime.now().uptimeNanoseconds
         let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a clear, simple reply I can say back."
         let resume = ResumeStore.shared
-        let systemPrompt = buildSystemPrompt(meetingContext: meetingModeCapture.getContextForPrompt(),
-                                             languageMode: meetingLanguageMode,
-                                             resumeContext: resume.promptResumeContext,
-                                             roleNotes: resume.promptRoleNotes,
-                                             conversationHistory: history)
+        let meetingContext = meetingModeCapture.getContextForPrompt()
+        let languageMode = meetingLanguageMode
 
         let task = Task { @MainActor in
             defer {
@@ -986,6 +1002,13 @@ struct BarView: View {
                 streamTasks[id] = nil
             }
             do {
+                let projectContext = await ProjectManager.shared.context(for: trimmed, provider: provider)
+                let systemPrompt = buildSystemPrompt(meetingContext: meetingContext,
+                                                     languageMode: languageMode,
+                                                     resumeContext: resume.promptResumeContext,
+                                                     roleNotes: resume.promptRoleNotes,
+                                                     projectContext: projectContext,
+                                                     conversationHistory: history)
                 let service = AIServiceFactory.make(for: provider)
                 let stream = try await service.send(prompt: prompt, systemPrompt: systemPrompt)
                 var loggedFirstToken = false
