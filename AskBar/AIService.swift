@@ -21,9 +21,19 @@ enum AIServiceError: LocalizedError {
 
 protocol AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error>
+
+    /// Same as `send(prompt:systemPrompt:)`, with an optional JPEG attached to
+    /// the user turn. Callers pass an image only when
+    /// `AIProvider.selectedModelSupportsImages` is true; the image lives only
+    /// in this one request.
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error>
 }
 
 extension AIServiceProtocol {
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt)
+    }
+
     func send(prompt: String) async throws -> AsyncThrowingStream<String, Error> {
         try await send(prompt: prompt, systemPrompt: askBarSystemPrompt)
     }

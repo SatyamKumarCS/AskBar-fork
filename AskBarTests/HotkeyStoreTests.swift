@@ -73,4 +73,39 @@ struct HotkeyStoreTests {
             #expect(store.combo(for: mode) == HotkeyStore.defaultCombos[mode])
         }
     }
+
+    @Test func screenSolveDefaultsToOptionShiftSAndPersists() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let first = HotkeyStore(defaults: defaults, storageKey: "test.hotkeys",
+                                screenSolveStorageKey: "test.screenSolve")
+        #expect(first.screenSolveCombo == HotkeyCombo(keyCode: UInt32(kVK_ANSI_S),
+                                                      modifiers: UInt32(optionKey | shiftKey)))
+        #expect(first.screenSolveCombo.display == "⌥⇧S")
+
+        let custom = HotkeyCombo(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey | shiftKey))
+        #expect(first.setScreenSolve(custom))
+
+        let second = HotkeyStore(defaults: defaults, storageKey: "test.hotkeys",
+                                 screenSolveStorageKey: "test.screenSolve")
+        #expect(second.screenSolveCombo == custom)
+    }
+
+    @Test func screenSolveAndSuggestionsCannotShareACombo() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HotkeyStore(defaults: defaults, storageKey: "test.hotkeys",
+                                screenSolveStorageKey: "test.screenSolve")
+
+        #expect(!store.setScreenSolve(store.combo(for: .recap)))
+        #expect(store.screenSolveValidationError(for: store.combo(for: .recap))?.contains("Recap") == true)
+
+        let screen = store.screenSolveCombo
+        #expect(!store.set(screen, for: .reply))
+        #expect(store.validationError(for: screen, excluding: .reply)?.contains("Solve screen") == true)
+
+        let toggle = HotkeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey | shiftKey))
+        #expect(store.screenSolveValidationError(for: toggle)?.contains("Reserved") == true)
+    }
 }

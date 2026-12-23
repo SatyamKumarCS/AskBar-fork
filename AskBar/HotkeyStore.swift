@@ -3,7 +3,8 @@
 //  AskBar
 //
 //  Persisted, user-editable global shortcuts for the three meeting suggestion
-//  modes. Defaults match Stealth: ⌥Space reply, ⌥R recap, ⌥F follow-up.
+//  modes and "solve the screen". Suggestion defaults match Stealth: ⌥Space
+//  reply, ⌥R recap, ⌥F follow-up. Solve the screen defaults to ⌥⇧S.
 //
 
 import Foundation
@@ -107,6 +108,7 @@ struct HotkeyCombo: Codable, Equatable, Hashable {
 final class HotkeyStore: ObservableObject {
     static let shared = HotkeyStore()
     static let storageKey = "suggestionHotkeys.v1"
+    nonisolated static let screenSolveStorageKey = "screenSolveHotkey.v1"
 
     static let defaultCombos: [SuggestionMode: HotkeyCombo] = [
         .reply: HotkeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)),
@@ -114,14 +116,31 @@ final class HotkeyStore: ObservableObject {
         .followUp: HotkeyCombo(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey))
     ]
 
+    /// ⌥⇧S: rarely bound by other apps, so reserving it globally is safe.
+    static let defaultScreenSolveCombo = HotkeyCombo(keyCode: UInt32(kVK_ANSI_S),
+                                                     modifiers: UInt32(optionKey | shiftKey))
+    static let screenSolveLabel = "Solve screen"
+
     @Published private(set) var combos: [SuggestionMode: HotkeyCombo]
+    @Published private(set) var screenSolveCombo: HotkeyCombo
 
     private let defaults: UserDefaults
     private let storageKey: String
+    private let screenSolveStorageKey: String
 
-    init(defaults: UserDefaults = .standard, storageKey: String = HotkeyStore.storageKey) {
+    init(defaults: UserDefaults = .standard,
+         storageKey: String = HotkeyStore.storageKey,
+         screenSolveStorageKey: String = HotkeyStore.screenSolveStorageKey) {
         self.defaults = defaults
         self.storageKey = storageKey
+        self.screenSolveStorageKey = screenSolveStorageKey
+
+        if let data = defaults.data(forKey: screenSolveStorageKey),
+           let stored = try? JSONDecoder().decode(HotkeyCombo.self, from: data) {
+            self.screenSolveCombo = stored
+        } else {
+            self.screenSolveCombo = Self.defaultScreenSolveCombo
+        }
 
         var initial = Self.defaultCombos
         if let data = defaults.data(forKey: storageKey),
@@ -147,6 +166,11 @@ final class HotkeyStore: ObservableObject {
         SuggestionMode.allCases.contains { combo(for: $0).matches(event: event) }
     }
 
+    /// Any recorder-editable shortcut (suggestions or solve screen).
+    func isEditableHotkey(_ event: NSEvent) -> Bool {
+        isSuggestionHotkey(event) || screenSolveCombo.matches(event: event)
+    }
+
     func conflictingMode(for combo: HotkeyCombo, excluding mode: SuggestionMode) -> SuggestionMode? {
         for other in SuggestionMode.allCases where other != mode {
             if self.combo(for: other) == combo { return other }
@@ -161,7 +185,33 @@ final class HotkeyStore: ObservableObject {
         if let other = conflictingMode(for: combo, excluding: mode) {
             return "Already used by \(other.label)."
         }
+        if combo == screenSolveCombo {
+            return "Already used by \(Self.screenSolveLabel)."
+        }
         return nil
+    }
+
+    func screenSolveValidationError(for combo: HotkeyCombo) -> String? {
+        if Self.reservedCombos.contains(combo) {
+            return "Reserved for the AskBar toggle or voice shortcut."
+        }
+        if let other = SuggestionMode.allCases.first(where: { self.combo(for: $0) == combo }) {
+            return "Already used by \(other.label)."
+        }
+        return nil
+    }
+
+    @discardableResult
+    func setScreenSolve(_ combo: HotkeyCombo) -> Bool {
+        guard screenSolveValidationError(for: combo) == nil else { return false }
+        screenSolveCombo = combo
+        persistScreenSolve()
+        return true
+    }
+
+    func resetScreenSolve() {
+        screenSolveCombo = Self.defaultScreenSolveCombo
+        persistScreenSolve()
     }
 
     @discardableResult
@@ -180,6 +230,16 @@ final class HotkeyStore: ObservableObject {
     func resetAll() {
         combos = Self.defaultCombos
         persist()
+        // A custom solve-screen shortcut may have taken a default's keys.
+        if Self.defaultCombos.values.contains(screenSolveCombo) {
+            resetScreenSolve()
+        }
+    }
+
+    private func persistScreenSolve() {
+        if let data = try? JSONEncoder().encode(screenSolveCombo) {
+            defaults.set(data, forKey: screenSolveStorageKey)
+        }
     }
 
     private func persist() {

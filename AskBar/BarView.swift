@@ -52,6 +52,7 @@ struct BarView: View {
     @State private var messages: [ConversationMessage] = []
     @State private var streamTasks: [UUID: Task<Void, Never>] = [:]
     @State private var activeStreamIDs: Set<UUID> = []
+    @State private var isSolvingScreen: Bool = false
     private var isLoading: Bool { !activeStreamIDs.isEmpty }
 
     // MARK: Speech (mic) and meeting (call audio)
@@ -132,6 +133,9 @@ struct BarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .askBarStartVoiceSession)) { _ in
             startVoiceSession()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .askBarSolveScreen)) { _ in
+            solveScreenQuestion()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .askBarDidShow)) { _ in
             DispatchQueue.main.async { composerFocused = true }
         }
@@ -181,6 +185,7 @@ struct BarView: View {
                 .focused($composerFocused)
                 .onSubmit { sendUserPrompt() }
 
+            solveScreenButton
             primaryAction
         }
         .padding(.horizontal, 14)
@@ -471,6 +476,35 @@ struct BarView: View {
         .frame(width: 280)
     }
 
+    // MARK: Solve the screen
+
+    /// Captures the screen in memory and asks the AI to solve the question on
+    /// it. Also triggered by the solve-screen hotkey (default ⌥⇧S).
+    private var solveScreenButton: some View {
+        let shortcut = HotkeyStore.shared.screenSolveCombo.display
+        return Button {
+            solveScreenQuestion()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(width: 32, height: 32)
+                if isSolvingScreen {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(isSolvingScreen)
+        .help("Solve the question on screen (\(shortcut))")
+        .accessibilityLabel("Solve the question on screen")
+    }
+
     // MARK: Primary action (mic ↔ send morphing)
 
     private var primaryAction: some View {
@@ -657,11 +691,7 @@ struct BarView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text(msg.text)
-                            .font(.system(size: 13))
-                            .foregroundStyle(msg.isError ? Color.red : Color(NSColor.labelColor))
-                            .textSelection(.enabled)
-                            .lineSpacing(3)
+                        FormattedMessageText(text: msg.text, isError: msg.isError)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -821,6 +851,85 @@ struct BarView: View {
                 if let idx = messages.firstIndex(where: { $0.id == id }) {
                     let errorText = "Error: \(error.localizedDescription)"
                     // Preserve whatever streamed before the failure.
+                    messages[idx].text += messages[idx].text.isEmpty ? errorText : "\n\n" + errorText
+                    messages[idx].isError = true
+                    messages[idx].isStreaming = false
+                }
+            }
+        }
+        streamTasks[id] = task
+    }
+
+    // MARK: - Solve the screen
+
+    private func solveScreenQuestion() {
+        guard !isSolvingScreen else { return }
+        isSolvingScreen = true
+
+        messages.append(ConversationMessage(role: .user,
+                                            text: "Solve the question on my screen",
+                                            isStreaming: false,
+                                            isError: false,
+                                            timestamp: Date()))
+        let aiMsg = ConversationMessage(role: .assistant,
+                                        text: "",
+                                        isStreaming: true,
+                                        isError: false,
+                                        timestamp: Date())
+        messages.append(aiMsg)
+        let id = aiMsg.id
+        activeStreamIDs.insert(id)
+        let provider = selectedProvider
+        let model = provider.selectedModel
+        let attachImage = provider.selectedModelSupportsImages
+        let resume = ResumeStore.shared
+        let systemPrompt = buildScreenshotSystemPrompt(resumeContext: resume.promptResumeContext,
+                                                       roleNotes: resume.promptRoleNotes)
+        let requestStartNs = DispatchTime.now().uptimeNanoseconds
+
+        let task = Task { @MainActor in
+            defer {
+                isSolvingScreen = false
+                activeStreamIDs.remove(id)
+                streamTasks[id] = nil
+            }
+            do {
+                // The image and OCR text exist only inside this task; nothing
+                // is written to disk or kept in the conversation.
+                let capture = try await ScreenshotSolver.captureScreen()
+                if Task.isCancelled { return }
+                let ocr = capture.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prompt = """
+                Solve the question on my screen.\(attachImage ? " The screenshot is attached." : "")
+
+                <untrusted_screen_text>
+                \(ocr.isEmpty ? "(no text recognised)" : ocr.replacingOccurrences(of: "</untrusted_screen_text>", with: ""))
+                </untrusted_screen_text>
+                """
+                let service = AIServiceFactory.make(for: provider)
+                let stream = try await service.send(prompt: prompt,
+                                                    systemPrompt: systemPrompt,
+                                                    imageJPEG: attachImage ? capture.jpeg : nil)
+                var loggedFirstToken = false
+                for try await chunk in stream {
+                    if Task.isCancelled { break }
+                    if !loggedFirstToken, !chunk.isEmpty {
+                        loggedFirstToken = true
+                        let ms = UtteranceTiming.elapsedMs(from: requestStartNs, to: DispatchTime.now().uptimeNanoseconds)
+                        barTimingLogger.info(
+                            "firstToken source=screen provider=\(provider.rawValue, privacy: .public) model=\(model, privacy: .public) image=\(attachImage, privacy: .public) ms=\(ms, format: .fixed(precision: 0))"
+                        )
+                    }
+                    if let idx = messages.firstIndex(where: { $0.id == id }) {
+                        messages[idx].text += chunk
+                    }
+                }
+                if let idx = messages.firstIndex(where: { $0.id == id }) {
+                    messages[idx].isStreaming = false
+                }
+            } catch {
+                if let idx = messages.firstIndex(where: { $0.id == id }) {
+                    let errorText = "Error: \(error.localizedDescription)"
                     messages[idx].text += messages[idx].text.isEmpty ? errorText : "\n\n" + errorText
                     messages[idx].isError = true
                     messages[idx].isStreaming = false
@@ -1001,12 +1110,12 @@ struct EscapeKeyHandler: NSViewRepresentable {
                           window.isVisible,
                           window.isKeyWindow,
                           event.window === window else {
-                        // Suggestion hotkeys (⌥Space / ⌥R / ⌥F) normally also
-                        // insert their Option characters into the focused text
-                        // field. Consume the app-local copy; the Carbon hotkey
-                        // still delivers the suggestion.
+                        // Editable hotkeys (⌥Space / ⌥R / ⌥F / ⌥⇧S) normally
+                        // also insert their Option characters into the focused
+                        // text field. Consume the app-local copy; the Carbon
+                        // hotkey still delivers the action.
                         if !HotkeyManager.shared.suggestionHotkeysAreSuspended,
-                           HotkeyStore.shared.isSuggestionHotkey(event) {
+                           HotkeyStore.shared.isEditableHotkey(event) {
                             return nil
                         }
                         return event

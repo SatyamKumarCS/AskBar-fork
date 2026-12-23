@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private var showHideMenuItem: NSMenuItem?
     private var meetingMenuItem: NSMenuItem?
+    private var solveScreenMenuItem: NSMenuItem?
     private var resetMenuItem: NSMenuItem?
     private var suggestionMenuItems: [NSMenuItem] = []
 
@@ -50,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         meetingItem.target = self
         menu.addItem(meetingItem)
         meetingMenuItem = meetingItem
+
+        let solveItem = NSMenuItem(title: "Solve Screen (\(HotkeyStore.shared.screenSolveCombo.display))",
+                                   action: #selector(solveScreen), keyEquivalent: "")
+        solveItem.target = self
+        menu.addItem(solveItem)
+        solveScreenMenuItem = solveItem
 
         menu.addItem(NSMenuItem.separator())
 
@@ -109,6 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             },
             suggestionCallback: { [weak self] mode in
                 self?.requestSuggestion(mode)
+            },
+            screenSolveCallback: { [weak self] in
+                self?.solveScreen()
             }
         )
         applyVoiceSessionShortcutSetting()
@@ -132,9 +142,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .sink { [weak self] _ in self?.updateStatusItem() }
             .store(in: &cancellables)
 
-        // Re-register and relabel the suggestion hotkeys whenever Settings
+        // Re-register and relabel the editable hotkeys whenever Settings
         // records a new shortcut.
         HotkeyStore.shared.$combos
+            .map { _ in () }
+            .merge(with: HotkeyStore.shared.$screenSolveCombo.map { _ in () })
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 HotkeyManager.shared.reloadSuggestionHotkeys()
@@ -165,6 +177,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ? "Stop Meeting Mode"
             : (meeting.isStarting ? "Starting Meeting Mode…" : "Start Meeting Mode")
         meetingMenuItem?.isEnabled = !meeting.isStarting
+
+        solveScreenMenuItem?.title = "Solve Screen (\(HotkeyStore.shared.screenSolveCombo.display))"
+        solveScreenMenuItem?.isEnabled = settingsWindow?.isVisible != true
 
         for (index, item) in suggestionMenuItems.enumerated() {
             guard index < SuggestionMode.allCases.count else { continue }
@@ -216,6 +231,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func suggestFollowUp() {
         requestSuggestion(.followUp)
+    }
+
+    /// Capture the screen and answer the question on it. Ignored while
+    /// Settings is open so the bar never pops up over it.
+    @objc private func solveScreen() {
+        guard settingsWindow?.isVisible != true else { return }
+        floatingWindowController?.solveScreenFromShortcut()
+        updateStatusItem()
     }
 
     private func requestSuggestion(_ mode: SuggestionMode) {

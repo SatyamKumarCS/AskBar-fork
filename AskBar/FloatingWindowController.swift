@@ -10,6 +10,7 @@ extension Notification.Name {
     static let askBarStartVoiceSession = Notification.Name("askBarStartVoiceSession")
     static let askBarDidShow = Notification.Name("askBarDidShow")
     static let askBarWillHide = Notification.Name("askBarWillHide")
+    static let askBarSolveScreen = Notification.Name("askBarSolveScreen")
 }
 
 final class FloatingWindowController: NSObject, NSWindowDelegate {
@@ -212,6 +213,11 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
     func startVoiceSessionFromShortcut() {
         showBar()
         NotificationCenter.default.post(name: .askBarStartVoiceSession, object: nil)
+    }
+
+    func solveScreenFromShortcut() {
+        showBar()
+        NotificationCenter.default.post(name: .askBarSolveScreen, object: nil)
     }
 
     func hideBar() {

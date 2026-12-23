@@ -16,6 +16,16 @@ struct AIProviderTests {
         }
     }
 
+    @Test func visionModelsAreSelectableCatalogEntries() {
+        for provider in AIProvider.allCases {
+            #expect(provider.visionModels.isSubset(of: Set(provider.availableModels)),
+                    "\(provider.displayName) lists a vision model that is not in its picker")
+        }
+        #expect(AIProvider.claude.supportsImages("claude-sonnet-5-5"))
+        #expect(!AIProvider.groq.supportsImages("openai/gpt-oss-120b"))
+        #expect(AIProvider.groq.supportsImages("qwen/qwen3.8-27b"))
+    }
+
     @Test func selectedModelFallsBackForUnknownStoredValue() {
         let provider = AIProvider.openai
         let key = provider.selectedModelDefaultsKey

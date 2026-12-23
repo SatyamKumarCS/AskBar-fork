@@ -18,12 +18,14 @@ final class HotkeyManager {
     private var toggleCallback: (() -> Void)?
     private var voiceSessionCallback: (() -> Void)?
     private var suggestionCallback: ((SuggestionMode) -> Void)?
+    private var screenSolveCallback: (() -> Void)?
 
     private var toggleHotKeyRef: EventHotKeyRef?
     private var voiceHotKeyRef: EventHotKeyRef?
     private var replyHotKeyRef: EventHotKeyRef?
     private var recapHotKeyRef: EventHotKeyRef?
     private var followUpHotKeyRef: EventHotKeyRef?
+    private var screenSolveHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private var voiceSessionEnabled = true
     private var suggestionHotKeysSuspended = false
@@ -36,16 +38,19 @@ final class HotkeyManager {
     private let replyHotKeyID:  UInt32 = 0x41534B33 // 'ASK3'
     private let recapHotKeyID:  UInt32 = 0x41534B34 // 'ASK4'
     private let followUpHotKeyID: UInt32 = 0x41534B35 // 'ASK5'
+    private let screenSolveHotKeyID: UInt32 = 0x41534B36 // 'ASK6'
     private let signature:      OSType = 0x41534B72 // 'ASKr'
 
     private init() {}
 
     func register(toggleCallback: @escaping () -> Void,
                   voiceSessionCallback: @escaping () -> Void,
-                  suggestionCallback: @escaping (SuggestionMode) -> Void) {
+                  suggestionCallback: @escaping (SuggestionMode) -> Void,
+                  screenSolveCallback: @escaping () -> Void) {
         self.toggleCallback = toggleCallback
         self.voiceSessionCallback = voiceSessionCallback
         self.suggestionCallback = suggestionCallback
+        self.screenSolveCallback = screenSolveCallback
 
         installEventHandlerIfNeeded()
         registerHotKeys()
@@ -134,12 +139,15 @@ final class HotkeyManager {
 
     // MARK: - Suggestion hotkeys
 
-    /// Re-register the three suggestion hotkeys after the user records a new one.
+    // The recorder-editable hotkeys (three suggestions + solve screen) are
+    // registered, suspended and reloaded together.
+
+    /// Re-register the editable hotkeys after the user records a new one.
     func reloadSuggestionHotkeys() {
         registerSuggestionHotKeys()
     }
 
-    /// While the Settings recorder is listening, release all suggestion hotkeys so
+    /// While the Settings recorder is listening, release all editable hotkeys so
     /// pressing the current shortcut can actually reach the recorder.
     func setSuggestionHotKeysSuspended(_ suspended: Bool) {
         guard suspended != suggestionHotKeysSuspended else { return }
@@ -155,6 +163,7 @@ final class HotkeyManager {
         if let ref = replyHotKeyRef { UnregisterEventHotKey(ref); replyHotKeyRef = nil }
         if let ref = recapHotKeyRef { UnregisterEventHotKey(ref); recapHotKeyRef = nil }
         if let ref = followUpHotKeyRef { UnregisterEventHotKey(ref); followUpHotKeyRef = nil }
+        if let ref = screenSolveHotKeyRef { UnregisterEventHotKey(ref); screenSolveHotKeyRef = nil }
     }
 
     private func registerSuggestionHotKeys() {
@@ -182,6 +191,13 @@ final class HotkeyManager {
                        id: followUpHotKeyID,
                        ref: &followUpHotKeyRef,
                        label: "\(followUp.display) (follow-up)")
+
+        let screenSolve = store.screenSolveCombo
+        registerHotKey(keyCode: screenSolve.keyCode,
+                       modifiers: screenSolve.modifiers,
+                       id: screenSolveHotKeyID,
+                       ref: &screenSolveHotKeyRef,
+                       label: "\(screenSolve.display) (solve screen)")
     }
 
     private func registerHotKey(keyCode: UInt32,
@@ -229,6 +245,8 @@ final class HotkeyManager {
                 self.suggestionCallback?(.recap)
             case self.followUpHotKeyID:
                 self.suggestionCallback?(.followUp)
+            case self.screenSolveHotKeyID:
+                self.screenSolveCallback?()
             default:
                 break
             }
@@ -241,6 +259,7 @@ final class HotkeyManager {
         if let ref = replyHotKeyRef { UnregisterEventHotKey(ref) }
         if let ref = recapHotKeyRef { UnregisterEventHotKey(ref) }
         if let ref = followUpHotKeyRef { UnregisterEventHotKey(ref) }
+        if let ref = screenSolveHotKeyRef { UnregisterEventHotKey(ref) }
         if let handler = eventHandlerRef { RemoveEventHandler(handler) }
     }
 }

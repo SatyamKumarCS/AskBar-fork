@@ -14,7 +14,7 @@ struct OpenAICompatibleService {
     let providerName: String
     let extraHeaders: [String: String]
 
-    func stream(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+    func stream(prompt: String, systemPrompt: String, imageJPEG: Data? = nil) async throws -> AsyncThrowingStream<String, Error> {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = AIServiceFactory.requestTimeout
@@ -24,12 +24,21 @@ struct OpenAICompatibleService {
             req.setValue(v, forHTTPHeaderField: k)
         }
 
+        var userContent: Any = prompt
+        if let imageJPEG, !imageJPEG.isEmpty {
+            userContent = [
+                ["type": "text", "text": prompt],
+                ["type": "image_url",
+                 "image_url": ["url": "data:image/jpeg;base64,\(imageJPEG.base64EncodedString())"]]
+            ]
+        }
+
         let body: [String: Any] = [
             "model": model,
             "stream": true,
             "messages": [
                 ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": prompt]
+                ["role": "user", "content": userContent]
             ]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -56,6 +65,10 @@ struct OpenAICompatibleService {
 
 struct OpenAIService: AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: nil)
+    }
+
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
         guard let key = AIServiceFactory.apiKey(for: .openai) else {
             throw AIServiceError.missingAPIKey(provider: "OpenAI")
         }
@@ -66,12 +79,16 @@ struct OpenAIService: AIServiceProtocol {
                                           model: AIProvider.openai.selectedModel,
                                           providerName: "OpenAI",
                                           extraHeaders: [:])
-        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt)
+        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: imageJPEG)
     }
 }
 
 struct GroqService: AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: nil)
+    }
+
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
         guard let key = AIServiceFactory.apiKey(for: .groq) else {
             throw AIServiceError.missingAPIKey(provider: "Groq")
         }
@@ -82,12 +99,16 @@ struct GroqService: AIServiceProtocol {
                                           model: AIProvider.groq.selectedModel,
                                           providerName: "Groq",
                                           extraHeaders: [:])
-        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt)
+        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: imageJPEG)
     }
 }
 
 struct OpenRouterService: AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: nil)
+    }
+
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
         guard let key = AIServiceFactory.apiKey(for: .openrouter) else {
             throw AIServiceError.missingAPIKey(provider: "OpenRouter")
         }
@@ -101,6 +122,6 @@ struct OpenRouterService: AIServiceProtocol {
                                             "HTTP-Referer": "https://askbar.app",
                                             "X-Title": "AskBar"
                                           ])
-        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt)
+        return try await svc.stream(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: imageJPEG)
     }
 }

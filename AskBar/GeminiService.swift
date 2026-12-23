@@ -7,6 +7,10 @@ import Foundation
 
 struct GeminiService: AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: nil)
+    }
+
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
         guard let key = AIServiceFactory.apiKey(for: .gemini) else {
             throw AIServiceError.missingAPIKey(provider: "Gemini")
         }
@@ -23,12 +27,19 @@ struct GeminiService: AIServiceProtocol {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
 
+        var parts: [[String: Any]] = []
+        if let imageJPEG, !imageJPEG.isEmpty {
+            parts.append(["inline_data": ["mime_type": "image/jpeg",
+                                          "data": imageJPEG.base64EncodedString()]])
+        }
+        parts.append(["text": prompt])
+
         let body: [String: Any] = [
             "systemInstruction": [
                 "parts": [["text": systemPrompt]]
             ],
             "contents": [
-                ["parts": [["text": prompt]]]
+                ["parts": parts]
             ]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

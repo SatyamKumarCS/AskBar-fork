@@ -135,6 +135,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                ScreenSolveHotkeyRow(store: hotkeyStore)
             }
             Section("Meeting suggestions") {
                 ForEach(SuggestionMode.allCases) { mode in
@@ -442,6 +443,54 @@ private struct SuggestionHotkeyRow: View {
                             return false
                         }
                         let accepted = store.set(combo, for: mode)
+                        if accepted { error = nil }
+                        return accepted
+                    },
+                    onRecordingChanged: { recording in
+                        HotkeyManager.shared.setSuggestionHotKeysSuspended(recording)
+                    }
+                )
+                .frame(width: 150, height: 24)
+            }
+            if let error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+private struct ScreenSolveHotkeyRow: View {
+    @ObservedObject var store: HotkeyStore
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(HotkeyStore.screenSolveLabel, systemImage: "camera.viewfinder")
+                    Text("Reads the question on your screen (on-device OCR) and answers it. Needs Screen Recording permission.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.screenSolveCombo != HotkeyStore.defaultScreenSolveCombo {
+                    Button("Reset") {
+                        store.resetScreenSolve()
+                        error = nil
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+                HotkeyRecorderView(
+                    combo: store.screenSolveCombo,
+                    onRecorded: { combo in
+                        if let validation = store.screenSolveValidationError(for: combo) {
+                            error = validation
+                            return false
+                        }
+                        let accepted = store.setScreenSolve(combo)
                         if accepted { error = nil }
                         return accepted
                     },

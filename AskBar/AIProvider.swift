@@ -70,6 +70,30 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Models in `availableModels` that accept an image next to the text.
+    /// "Solve the screen" attaches the screenshot only for these; every other
+    /// model gets the on-device OCR text alone.
+    var visionModels: Set<String> {
+        switch self {
+        case .claude, .openai, .gemini:
+            return Set(availableModels)
+        case .groq:
+            return ["qwen/qwen3.8-27b"]
+        case .openrouter:
+            return ["google/gemma-3-27b-it", "google/gemini-4-neon", "openai/gpt-6.2-astra"]
+        case .nvidia:
+            return []
+        }
+    }
+
+    func supportsImages(_ model: String) -> Bool {
+        visionModels.contains(model)
+    }
+
+    var selectedModelSupportsImages: Bool {
+        supportsImages(selectedModel)
+    }
+
     var apiKeyDefaultsKey: String {
         "apiKey_\(rawValue)"
     }

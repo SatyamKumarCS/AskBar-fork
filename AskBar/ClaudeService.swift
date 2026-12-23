@@ -7,6 +7,10 @@ import Foundation
 
 struct ClaudeService: AIServiceProtocol {
     func send(prompt: String, systemPrompt: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await send(prompt: prompt, systemPrompt: systemPrompt, imageJPEG: nil)
+    }
+
+    func send(prompt: String, systemPrompt: String, imageJPEG: Data?) async throws -> AsyncThrowingStream<String, Error> {
         guard let key = AIServiceFactory.apiKey(for: .claude) else {
             throw AIServiceError.missingAPIKey(provider: "Claude")
         }
@@ -20,12 +24,23 @@ struct ClaudeService: AIServiceProtocol {
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "content-type")
 
+        var content: Any = prompt
+        if let imageJPEG, !imageJPEG.isEmpty {
+            content = [
+                ["type": "image",
+                 "source": ["type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": imageJPEG.base64EncodedString()]],
+                ["type": "text", "text": prompt]
+            ]
+        }
+
         let body: [String: Any] = [
             "model": AIProvider.claude.selectedModel,
             "max_tokens": 2048,
             "stream": true,
             "system": systemPrompt,
-            "messages": [["role": "user", "content": prompt]]
+            "messages": [["role": "user", "content": content]]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
