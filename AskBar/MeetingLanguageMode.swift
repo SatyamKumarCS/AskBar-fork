@@ -58,9 +58,10 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
     }
 
     /// Initial prompt that biases Whisper toward technical vocabulary and, for
-    /// Hinglish/Hindi, Roman (Latin) script instead of Devanagari.
+    /// Hinglish/Hindi, Roman (Latin) script instead of Devanagari. The terms
+    /// come from the shared SpeechVocabulary.
     var whisperInitialPrompt: String {
-        let terms = "API, JSON, GitHub, Swift, Python, TypeScript, React, Docker, AWS, LLM, RAG, embedding, token, SRAM, LangChain, LangGraph, Kubernetes, PostgreSQL, gRPC."
+        let terms = SpeechVocabulary.offlinePromptTerms.joined(separator: ", ") + "."
         switch self {
         case .english:
             return "Technical terms: \(terms)"

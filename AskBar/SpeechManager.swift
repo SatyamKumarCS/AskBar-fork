@@ -113,6 +113,9 @@ final class SpeechManager: ObservableObject {
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
+        // Bias toward technical terms so spoken acronyms (SRAM, DBMS, OOP)
+        // aren't misheard.
+        req.contextualStrings = SpeechVocabulary.technicalTerms
         self.request = req
 
         let inputNode = audioEngine.inputNode

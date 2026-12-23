@@ -288,14 +288,13 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         guard let session = whisperSession else { return }
         let mode = MeetingLanguageMode.current
         let language = mode.alternativeWhisperLanguageCode
-        let prompt = MeetingLanguageMode.english.whisperInitialPrompt
         let previous = segmentChain
         segmentChain = Task { [weak self] in
             let text = await AccurateTranscriber.shared.transcribe(
                 samples: samples,
                 language: language,
-                prompt: prompt,
-                localPrompt: prompt,
+                prompt: SpeechVocabulary.whisperPrompt,
+                localPrompt: SpeechVocabulary.whisperKitPrompt,
                 fallback: { await session.transcribeOffline(samples) }
             )
             await previous?.value
