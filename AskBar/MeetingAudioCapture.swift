@@ -311,7 +311,8 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     }
 
     private func handleWhisperFinal(_ text: String, timing: UtteranceTiming) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = MeetingLanguageMode.current.displayTranscript(text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         lastUtteranceTiming = timing
         appendToBuffer(trimmed)

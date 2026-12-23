@@ -84,6 +84,18 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         self == .hinglish || self == .hindi
     }
 
+    /// Hinglish transcripts are shown in Roman script, so any Devanagari the
+    /// engine writes is converted (HinglishTransliterator). Hindi keeps it.
+    var romanizesTranscript: Bool {
+        self == .hinglish
+    }
+
+    /// The meeting transcript text as it should be shown and sent to the AI.
+    func displayTranscript(_ text: String) -> String {
+        guard romanizesTranscript, HinglishTransliterator.containsDevanagari(text) else { return text }
+        return HinglishTransliterator.romanize(text)
+    }
+
     /// Extra system-prompt instruction for Hindi-family replies. English
     /// replies stay in English; Hindi/Hinglish replies are natural Hinglish in
     /// Roman (Latin) script rather than Devanagari.
@@ -92,7 +104,8 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         return """
         Language: Reply in natural Hinglish when the user or meeting is speaking Hindi or Hinglish. \
         Write Hindi words in Roman (Latin) script and English words in Latin script, mixed the way people actually speak. \
-        Keep names, numbers, dates, and code identifiers exact. Do not use Devanagari unless quoting it.
+        Keep names, numbers, dates, and code identifiers exact. Do not use Devanagari unless quoting it. \
+        The question may arrive in Devanagari; still write the reply in Roman letters.
         """
     }
 }
