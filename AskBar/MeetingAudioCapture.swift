@@ -3,7 +3,8 @@
 //  AskBar
 //
 //  Captures audio from running meeting/browser apps via ScreenCaptureKit,
-//  transcribes it offline with the bundled Whisper + Silero VAD engine, and
+//  transcribes it offline with the bundled Whisper + Silero VAD engine (or,
+//  if selected, the Groq → WhisperKit engine on the same VAD segments), and
 //  exposes a rolling N-second transcript that AskBar can inject into AI
 //  prompts as context.
 //
@@ -71,6 +72,9 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
     private var stream: SCStream?
     private var whisperSession: WhisperMeetingSession?
     private var shutdownTask: Task<Void, Never>?
+    /// Alternative-engine transcriptions run concurrently but publish in
+    /// spoken order by awaiting the previous one.
+    private var segmentChain: Task<Void, Never>?
     private let audioQueue = DispatchQueue(label: "askbar.meeting.audio")
 
     /// Invalidates callbacks from a recognition task that has been replaced,
@@ -240,7 +244,8 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         guard isCapturing, desiredCapturing else { return }
         let generation = recognitionGeneration
 
-        transcriptionEngineName = "Qwen3-ASR (offline)"
+        let engine = MeetingTranscriptionEngine.current
+        transcriptionEngineName = engine.statusName
 
         guard let assets = WhisperModelLocator.urls() else {
             lastError = "Offline speech model missing from the app bundle."
@@ -248,6 +253,14 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         }
 
         let mode = MeetingLanguageMode.current
+        var onSegment: WhisperMeetingSession.SegmentHandler?
+        if engine == .whisper {
+            WhisperKitManager.shared.prepareIfDownloaded()
+            onSegment = { [weak self] samples, pauseDetectedNs in
+                guard let self, self.recognitionGeneration == generation else { return }
+                self.handleSpeechSegment(samples, pauseDetectedNs: pauseDetectedNs, generation: generation)
+            }
+        }
         let session = WhisperMeetingSession(
             modelURL: assets.model,
             vadModelURL: assets.vad,
@@ -257,6 +270,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
                 guard let self, self.recognitionGeneration == generation else { return }
                 self.handleWhisperFinal(text, timing: timing)
             },
+            onSegment: onSegment,
             onError: { [weak self] message in
                 guard let self, self.recognitionGeneration == generation else { return }
                 self.lastError = message
@@ -269,6 +283,33 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
         session.preload()
     }
 
+    /// Alternative engine: Groq → WhisperKit → this segment's Qwen3-ASR text.
+    private func handleSpeechSegment(_ samples: [Float], pauseDetectedNs: UInt64, generation: UInt64) {
+        guard let session = whisperSession else { return }
+        let mode = MeetingLanguageMode.current
+        let language = mode.alternativeWhisperLanguageCode
+        let prompt = MeetingLanguageMode.english.whisperInitialPrompt
+        let previous = segmentChain
+        segmentChain = Task { [weak self] in
+            let text = await AccurateTranscriber.shared.transcribe(
+                samples: samples,
+                language: language,
+                prompt: prompt,
+                localPrompt: prompt,
+                fallback: { await session.transcribeOffline(samples) }
+            )
+            await previous?.value
+            guard let self, self.recognitionGeneration == generation, let text else { return }
+            let readyNs = DispatchTime.now().uptimeNanoseconds
+            let timing = UtteranceTiming(
+                audioSeconds: Double(samples.count) / 16_000,
+                pauseToTranscriptMs: UtteranceTiming.elapsedMs(from: pauseDetectedNs, to: readyNs),
+                transcriptReadyNs: readyNs
+            )
+            self.handleWhisperFinal(text, timing: timing)
+        }
+    }
+
     private func handleWhisperFinal(_ text: String, timing: UtteranceTiming) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -279,6 +320,7 @@ final class MeetingAudioCapture: NSObject, ObservableObject {
 
     private func teardownRecognition() {
         recognitionGeneration &+= 1
+        segmentChain = nil
         let session = whisperSession
         whisperSession = nil
         meetingAudioRequestBox.setSink(nil)

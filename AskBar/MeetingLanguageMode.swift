@@ -45,6 +45,18 @@ enum MeetingLanguageMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Language code for the alternative Whisper engines (Groq
+    /// whisper-large-v3 and WhisperKit large-v3-turbo). Measured with
+    /// large-v3-turbo: forcing "en" garbles Hinglish, while "hi" transcribes
+    /// English questions perfectly and Hinglish/Hindi correctly, keeping tech
+    /// terms in English. Hindi words come back in Devanagari.
+    var alternativeWhisperLanguageCode: String {
+        switch self {
+        case .english: return "en"
+        case .hinglish, .hindi: return "hi"
+        }
+    }
+
     /// Initial prompt that biases Whisper toward technical vocabulary and, for
     /// Hinglish/Hindi, Roman (Latin) script instead of Devanagari.
     var whisperInitialPrompt: String {

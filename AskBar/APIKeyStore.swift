@@ -68,14 +68,25 @@ struct APIKeyResolver {
     let defaults: UserDefaults
 
     func key(for provider: AIProvider) -> String? {
-        if let stored = Self.normalized(keychain.read(account: provider.apiKeyDefaultsKey)) {
+        key(account: provider.apiKeyDefaultsKey)
+    }
+
+    @discardableResult
+    func setKey(_ rawKey: String, for provider: AIProvider) -> Bool {
+        setKey(rawKey, account: provider.apiKeyDefaultsKey)
+    }
+
+    /// Keys that are not tied to a chat provider (e.g. the Groq key used for
+    /// meeting transcription) use the same Keychain storage and migration.
+    func key(account: String) -> String? {
+        if let stored = Self.normalized(keychain.read(account: account)) {
             return stored
         }
 
         // One-time migration from the legacy plaintext UserDefaults storage.
-        if let legacy = Self.normalized(defaults.string(forKey: provider.apiKeyDefaultsKey)) {
-            if keychain.write(legacy, account: provider.apiKeyDefaultsKey) {
-                defaults.removeObject(forKey: provider.apiKeyDefaultsKey)
+        if let legacy = Self.normalized(defaults.string(forKey: account)) {
+            if keychain.write(legacy, account: account) {
+                defaults.removeObject(forKey: account)
             }
             return legacy
         }
@@ -83,16 +94,16 @@ struct APIKeyResolver {
     }
 
     @discardableResult
-    func setKey(_ rawKey: String, for provider: AIProvider) -> Bool {
+    func setKey(_ rawKey: String, account: String) -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isNewline }) else {
-            keychain.delete(account: provider.apiKeyDefaultsKey)
-            defaults.removeObject(forKey: provider.apiKeyDefaultsKey)
+            keychain.delete(account: account)
+            defaults.removeObject(forKey: account)
             return false
         }
 
-        defaults.removeObject(forKey: provider.apiKeyDefaultsKey)
-        return keychain.write(trimmed, account: provider.apiKeyDefaultsKey)
+        defaults.removeObject(forKey: account)
+        return keychain.write(trimmed, account: account)
     }
 
     private static func normalized(_ raw: String?) -> String? {
@@ -116,5 +127,14 @@ enum APIKeyStore {
     @discardableResult
     static func setKey(_ key: String, for provider: AIProvider) -> Bool {
         shared.setKey(key, for: provider)
+    }
+
+    static func key(account: String) -> String? {
+        shared.key(account: account)
+    }
+
+    @discardableResult
+    static func setKey(_ key: String, account: String) -> Bool {
+        shared.setKey(key, account: account)
     }
 }

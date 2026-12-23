@@ -9,7 +9,9 @@
 //  ScreenCaptureKit buffers feed a serial queue that runs Silero VAD to find
 //  utterance boundaries, then transcribes each utterance with the active
 //  language prompt. Only finalized utterances are handed back to
-//  MeetingAudioCapture.
+//  MeetingAudioCapture. With the alternative engine selected, the finished
+//  VAD segments themselves are handed back instead (see AccurateTranscriber),
+//  and Qwen3-ASR only runs on request as the fallback.
 //
 
 import Foundation
@@ -149,6 +151,9 @@ enum WhisperTextSanitizer {
 final class WhisperMeetingSession: @unchecked Sendable {
     typealias TextHandler = @MainActor @Sendable (String, UtteranceTiming) -> Void
     typealias ErrorHandler = @MainActor @Sendable (String) -> Void
+    /// Receives each finished VAD segment (16 kHz mono) and the uptime at
+    /// which its closing pause was detected.
+    typealias SegmentHandler = @MainActor @Sendable ([Float], UInt64) -> Void
 
     // MARK: - VAD tuning
 
@@ -169,6 +174,7 @@ final class WhisperMeetingSession: @unchecked Sendable {
     private let languageCode: String
     private let initialPrompt: String
     private let onFinal: TextHandler
+    private let onSegment: SegmentHandler?
     private let onError: ErrorHandler
 
     // MARK: - Queue + shared state
@@ -206,12 +212,14 @@ final class WhisperMeetingSession: @unchecked Sendable {
          languageCode: String,
          initialPrompt: String,
          onFinal: @escaping TextHandler,
+         onSegment: SegmentHandler? = nil,
          onError: @escaping ErrorHandler) {
         self.modelURL = modelURL
         self.vadModelURL = vadModelURL
         self.languageCode = languageCode
         self.initialPrompt = initialPrompt
         self.onFinal = onFinal
+        self.onSegment = onSegment
         self.onError = onError
     }
 
@@ -276,6 +284,28 @@ final class WhisperMeetingSession: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             audioQueue.async {
                 continuation.resume()
+            }
+        }
+    }
+
+    /// Transcribes one segment with the offline Qwen3-ASR model on the
+    /// processing queue. Used as the fallback when the alternative engine
+    /// cannot produce text; returns nil once the session is shut down.
+    func transcribeOffline(_ samples: [Float]) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            audioQueue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                self.stateLock.lock()
+                let stopped = self.shutdownRequested
+                self.stateLock.unlock()
+                guard !stopped else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: self.transcribe(samples))
             }
         }
     }
@@ -367,6 +397,14 @@ final class WhisperMeetingSession: @unchecked Sendable {
             let finalized = processVAD(samples)
             if !finalized.isEmpty {
                 for segment in finalized {
+                    if let onSegment {
+                        let samples = segment.samples
+                        let pauseDetectedNs = segment.pauseDetectedNs
+                        Task { @MainActor in
+                            onSegment(samples, pauseDetectedNs)
+                        }
+                        continue
+                    }
                     let transcribeStartNs = segment.pauseDetectedNs
                     if let text = transcribe(segment.samples) {
                         let readyNs = DispatchTime.now().uptimeNanoseconds

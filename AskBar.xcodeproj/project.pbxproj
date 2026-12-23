@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		AB1122334455667788990001 /* crispasr.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AB1122334455667788990002 /* crispasr.xcframework */; };
+		A5B0C0DE0000000000000001 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = A5B0C0DE0000000000000002 /* WhisperKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,6 +59,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AB1122334455667788990001 /* crispasr.xcframework in Frameworks */,
+				A5B0C0DE0000000000000001 /* WhisperKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +121,7 @@
 			);
 			name = AskBar;
 			packageProductDependencies = (
+				A5B0C0DE0000000000000002 /* WhisperKit */,
 			);
 			productName = AskBar;
 			productReference = EBEC6CCF2FA07A67001B295C /* AskBar.app */;
@@ -202,6 +205,9 @@
 			);
 			mainGroup = EBEC6CC62FA07A67001B295C;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A5B0C0DE0000000000000003 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = EBEC6CD02FA07A67001B295C /* Products */;
 			projectDirPath = "";
@@ -581,6 +587,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A5B0C0DE0000000000000003 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/argmaxinc/argmax-oss-swift.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A5B0C0DE0000000000000002 /* WhisperKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A5B0C0DE0000000000000003 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */;
+			productName = WhisperKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = EBEC6CC72FA07A67001B295C /* Project object */;
 }
