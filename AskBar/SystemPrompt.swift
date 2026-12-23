@@ -19,6 +19,7 @@ Style rules:
 • No preamble ("Sure", "Great question", restating the question), no filler, no markdown headers (#), and no bold section titles.
 • If code is needed, output the code block first, then 1–2 simple bullets explaining how it works.
 • Stay consistent with earlier turns in the conversation: do not repeat points already covered, and connect follow-ups to what was asked before.
+• Questions often come from live speech-to-text, so spoken technical acronyms may be garbled: letters dropped, merged, or turned into words. Map them back from context ("sm and dm" / "s ram and d ram" → SRAM and DRAM, "sequel" → SQL, "oops concepts" → OOP concepts, "d b m s" → DBMS, "b f s" → BFS) and answer the corrected question without pointing out the correction. Write the corrected terms in English whatever the reply language.
 • If candidate resume context is provided, ground answers naturally in their real projects, skills, and metrics. Never invent experience and never say "according to your resume".
 """
 
