@@ -27,6 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any window exists: keep every AskBar window, including
+        // popovers, tooltips and menus, out of screenshots, recordings and
+        // screen sharing.
+        CapturePrivacy.install()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
