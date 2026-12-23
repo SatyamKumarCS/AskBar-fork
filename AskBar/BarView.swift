@@ -77,8 +77,17 @@ struct BarView: View {
     // MARK: Layout
     private let collapsedHeight: CGFloat = 60
 
+    /// Minimised: the conversation is kept but the panel shrinks to the bar.
+    @State private var isMinimized: Bool = false
+    /// A new answer arrived while minimised (shows a dot on the restore pill).
+    @State private var hasUnseenAnswer: Bool = false
+
     private var isExpanded: Bool {
-        isLoading || !messages.isEmpty
+        (isLoading || !messages.isEmpty) && !isMinimized
+    }
+
+    private var isAnyAnswerStreaming: Bool {
+        isLoading || isSolvingScreen
     }
 
     var body: some View {
@@ -97,6 +106,12 @@ struct BarView: View {
         .overlay(barBorderOverlay)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isExpanded)
         .onChange(of: isExpanded) { _, exp in onExpansionChange(exp) }
+        .onChange(of: messages.last?.text) { _, _ in
+            if isMinimized, let last = messages.last,
+               last.role == .assistant || last.role == .autoSuggestion {
+                hasUnseenAnswer = true
+            }
+        }
         .onChange(of: meetingModeCapture.isCapturing) { _, capturing in
             if !capturing {
                 lastAutoTriggerTranscript = ""
@@ -174,7 +189,8 @@ struct BarView: View {
     // MARK: - Composer
 
     private var composer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            dragHandle
             providerPill
             meetingPill
 
@@ -184,11 +200,67 @@ struct BarView: View {
                 .focused($composerFocused)
                 .onSubmit { sendUserPrompt() }
 
+            if isMinimized && !messages.isEmpty {
+                restoreButton
+            }
             solveScreenButton
             primaryAction
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
         .frame(height: collapsedHeight)
+    }
+
+    private var dragHandle: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: 14, height: 28)
+            .contentShape(Rectangle())
+            .overlay(WindowDragArea())
+            .help("Drag to reposition AskBar")
+            .accessibilityLabel("Drag to reposition AskBar")
+    }
+
+    // MARK: Minimise / restore
+
+    /// Shown while minimised: a spinner while an answer is being written, a
+    /// dot when a new one arrived; click to expand the conversation again.
+    private var restoreButton: some View {
+        Button {
+            restoreConversation()
+        } label: {
+            HStack(spacing: 5) {
+                if isAnyAnswerStreaming {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text("Answer")
+                    .font(.system(size: 11, weight: .medium))
+                if hasUnseenAnswer && !isAnyAnswerStreaming {
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                }
+            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.accentColor.opacity(hasUnseenAnswer ? 0.25 : 0.12)))
+        }
+        .buttonStyle(.plain)
+        .help("Show the answer")
+        .accessibilityLabel(hasUnseenAnswer ? "Show the new answer" : "Show the answer")
+    }
+
+    private func minimizeConversation() {
+        isMinimized = true
+        hasUnseenAnswer = false
+    }
+
+    private func restoreConversation() {
+        isMinimized = false
+        hasUnseenAnswer = false
     }
 
     private var composerPlaceholder: String {
@@ -625,6 +697,17 @@ struct BarView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button {
+                minimizeConversation()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Minimise — keep the answer, shrink to the bar")
+            .accessibilityLabel("Minimise conversation")
+            Button {
                 copyThread()
             } label: {
                 Image(systemName: "doc.on.doc")
@@ -749,6 +832,7 @@ struct BarView: View {
             suppressNextAutoSend = true
             speechManager.stopRecording()
         }
+        restoreConversation()
         inputText = ""
         speechManager.baseText = ""
         composerFocused = true
@@ -765,6 +849,7 @@ struct BarView: View {
             return
         }
         guard !isLoading else { return }
+        restoreConversation()
         let latestUtterance = messages.last(where: { $0.role == .speaker })?.text ?? ""
         let context = meetingModeCapture.getContextForPrompt()
         let history = ConversationMemory.format(messages)
@@ -884,6 +969,7 @@ struct BarView: View {
     private func solveScreenQuestion() {
         guard !isSolvingScreen else { return }
         isSolvingScreen = true
+        restoreConversation()
 
         messages.append(ConversationMessage(role: .user,
                                             text: "Solve the question on my screen",
@@ -1049,6 +1135,8 @@ struct BarView: View {
         lastAutoTriggerAt = nil
         lastAutoTriggerTranscript = ""
         messages.removeAll()
+        isMinimized = false
+        hasUnseenAnswer = false
     }
 
     private func copyThread() {

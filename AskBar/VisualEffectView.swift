@@ -30,3 +30,26 @@ struct VisualEffectView: NSViewRepresentable {
         nsView.layer?.masksToBounds = true
     }
 }
+
+/// A view that moves the window when dragged. Used for the bar's drag
+/// handle, which stays grabbable even where SwiftUI controls cover the
+/// panel's movable background.
+final class DragAreaNSView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if let window = self.window {
+            window.performDrag(with: event)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+}
+
+struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragAreaNSView {
+        DragAreaNSView()
+    }
+
+    func updateNSView(_ nsView: DragAreaNSView, context: Context) {}
+}
