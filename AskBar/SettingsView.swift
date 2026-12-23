@@ -379,6 +379,7 @@ struct SettingsView: View {
                         .foregroundStyle(.red)
                 }
             }
+            TranscriptionAccuracySection(meetingCapture: meetingCapture)
             Section("Auto-respond") {
                 Toggle(isOn: $meetingAutoOnSilence) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -699,6 +700,164 @@ private struct APIKeyRow: View {
         saveTask = nil
         APIKeyStore.setKey(key, for: provider)
         AIProvider.syncSelectedProvider()
+    }
+}
+
+// MARK: - Transcription accuracy (Meeting tab)
+
+/// Picks the meeting transcription engine. The offline Qwen3-ASR engine is
+/// the default; "Groq → WhisperKit" re-transcribes each VAD segment with
+/// Whisper and falls back to Qwen3-ASR.
+private struct TranscriptionAccuracySection: View {
+    @ObservedObject var meetingCapture: MeetingAudioCapture
+    @AppStorage(MeetingTranscriptionEngine.defaultsKey) private var engineRaw: String = MeetingTranscriptionEngine.offline.rawValue
+    @ObservedObject private var accurateTranscriber = AccurateTranscriber.shared
+    @ObservedObject private var whisperKit = WhisperKitManager.shared
+    @State private var groqKey: String = ""
+    @State private var hasLoadedKey = false
+    @State private var saveTask: Task<Void, Never>?
+
+    private var engine: Binding<MeetingTranscriptionEngine> {
+        Binding(
+            get: { MeetingTranscriptionEngine(rawValue: engineRaw) ?? .offline },
+            set: { engineRaw = $0.rawValue }
+        )
+    }
+
+    private var usesWhisper: Bool {
+        engine.wrappedValue == .whisper
+    }
+
+    var body: some View {
+        Section("Transcription accuracy") {
+            Picker(selection: engine) {
+                ForEach(MeetingTranscriptionEngine.allCases) { option in
+                    Text(option.displayName).tag(option)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Meeting transcription engine")
+                    Text("Offline uses the bundled Qwen3-ASR model. Groq → WhisperKit re-transcribes each utterance with Whisper after the speaker pauses, so technical terms like SRAM / DRAM come out right; Qwen3-ASR stays the fallback.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: engineRaw) { _, _ in
+                if usesWhisper { whisperKit.prepareIfDownloaded() }
+                guard meetingCapture.isCapturing else { return }
+                Task {
+                    await meetingCapture.stopCapture()
+                    await meetingCapture.startCapture()
+                }
+            }
+
+            if usesWhisper {
+                groqKeyField
+                whisperKitRow
+                if !accurateTranscriber.lastEngineUsed.isEmpty {
+                    Text("Last question transcribed by: \(accurateTranscriber.lastEngineUsed)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear {
+            groqKey = APIKeyStore.key(account: GroqTranscriber.apiKeyAccount) ?? ""
+            DispatchQueue.main.async { hasLoadedKey = true }
+        }
+        .onDisappear { saveKey() }
+    }
+
+    private var groqKeyField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SecureField("Groq API key", text: $groqKey)
+                .textFieldStyle(.roundedBorder)
+                .privacySensitive()
+                .onSubmit { saveKey() }
+                .onChange(of: groqKey) { _, newValue in
+                    guard hasLoadedKey else { return }
+                    // Debounce Keychain writes while the user is typing.
+                    saveTask?.cancel()
+                    let value = newValue
+                    saveTask = Task {
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard !Task.isCancelled else { return }
+                        APIKeyStore.setKey(value, account: GroqTranscriber.apiKeyAccount)
+                    }
+                }
+            HStack(spacing: 6) {
+                Text("Stored in the macOS Keychain. Leave empty to use your Groq provider key. Groq has a free tier; audio of each utterance is sent to Groq.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Link("Get a key", destination: URL(string: "https://console.groq.com/keys")!)
+                    .font(.caption)
+            }
+            if !groqKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !GroqTranscriber.looksValid(groqKey) {
+                Text("This doesn't look like a Groq key (it should start with \"gsk_\" and be one line). Groq is skipped until it's fixed — WhisperKit is used instead.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if !accurateTranscriber.groqStatus.isEmpty {
+                Text(accurateTranscriber.groqStatus)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var whisperKitRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("On-device Whisper model")
+                Text(whisperKitStatusText)
+                    .font(.caption)
+                    .foregroundStyle(whisperKitStatusIsError ? Color.red : Color.secondary)
+                if case .downloading(let fraction) = whisperKit.state {
+                    ProgressView(value: fraction)
+                        .frame(maxWidth: 240)
+                }
+            }
+            Spacer()
+            switch whisperKit.state {
+            case .notDownloaded, .failed:
+                Button("Download (\(WhisperKitManager.approximateSize))") { whisperKit.download() }
+            case .downloaded:
+                Button("Load") { whisperKit.prepareIfDownloaded() }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private var whisperKitStatusText: String {
+        switch whisperKit.state {
+        case .notDownloaded:
+            return "Not downloaded. Free and private — works offline and as a backup when Groq is unavailable."
+        case .downloading(let fraction):
+            return "Downloading… \(Int(fraction * 100))%"
+        case .downloaded:
+            return "Downloaded. Loads automatically when Meeting Mode starts."
+        case .loading:
+            return "Loading model… (the first load can take a minute or two)"
+        case .ready:
+            return "Ready (Whisper large-v3-turbo)."
+        case .failed(let message):
+            return message
+        }
+    }
+
+    private var whisperKitStatusIsError: Bool {
+        if case .failed = whisperKit.state { return true }
+        return false
+    }
+
+    private func saveKey() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard hasLoadedKey else { return }
+        APIKeyStore.setKey(groqKey, account: GroqTranscriber.apiKeyAccount)
     }
 }
 
