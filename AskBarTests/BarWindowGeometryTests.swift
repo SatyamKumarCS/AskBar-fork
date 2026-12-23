@@ -14,4 +14,21 @@ struct BarWindowGeometryTests {
         #expect(BarWindowGeometry.persistedOriginY(currentMaxY: 860, collapsedHeight: 60) == 800)
         #expect(BarWindowGeometry.persistedOriginY(currentMaxY: 60, collapsedHeight: 60) == 0)
     }
+
+    @Test func storedSizeBelowMinimumFallsBackToDefault() {
+        // 0 is what UserDefaults returns when nothing was saved.
+        #expect(BarWindowGeometry.resolvedLength(stored: 0, minimum: 420, fallback: 620) == 620)
+        #expect(BarWindowGeometry.resolvedLength(stored: 300, minimum: 420, fallback: 620) == 620)
+        #expect(BarWindowGeometry.resolvedLength(stored: 420, minimum: 420, fallback: 620) == 420)
+        #expect(BarWindowGeometry.resolvedLength(stored: 900, minimum: 420, fallback: 620) == 900)
+    }
+
+    @Test func storedSizeIsShrunkToFitTheScreen() {
+        let fitted = BarWindowGeometry.fitted(CGSize(width: 2400, height: 1400),
+                                              in: CGSize(width: 1440, height: 875))
+        #expect(fitted == CGSize(width: 1432, height: 867))
+        let unchanged = BarWindowGeometry.fitted(CGSize(width: 620, height: 480),
+                                                 in: CGSize(width: 1440, height: 875))
+        #expect(unchanged == CGSize(width: 620, height: 480))
+    }
 }

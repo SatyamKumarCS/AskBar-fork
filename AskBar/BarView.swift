@@ -76,8 +76,6 @@ struct BarView: View {
 
     // MARK: Layout
     private let collapsedHeight: CGFloat = 60
-    private let expandedHeight: CGFloat = 480
-    private let barWidth: CGFloat = 620
 
     private var isExpanded: Bool {
         isLoading || !messages.isEmpty
@@ -91,8 +89,9 @@ struct BarView: View {
                 conversationView
             }
         }
-        .frame(width: barWidth)
-        .frame(maxHeight: expandedHeight)
+        // Fill the panel: FloatingWindowController sizes it from
+        // expand/collapse and the user's resizing.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(barBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(barBorderOverlay)
@@ -600,6 +599,9 @@ struct BarView: View {
                 }
                 .onChange(of: messages.count) { _, _ in
                     withAnimation { proxy.scrollTo("threadBottom", anchor: .bottom) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    ResizeGrip().padding(4)
                 }
                 .onChange(of: messages.last?.text) { _, _ in
                     // Token-by-token updates can fire hundreds of times per
