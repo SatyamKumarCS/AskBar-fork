@@ -129,6 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         )
         applyVoiceSessionShortcutSetting()
+
+        // Double-tap ⌘ to hide / show. Hiding only orders the panel out, so
+        // the conversation and Meeting Mode keep running.
+        DoubleTapCommandMonitor.shared.start { [weak self] in
+            self?.toggleBar()
+        }
+
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: nil,
@@ -193,6 +200,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let mode = SuggestionMode.allCases[index]
             item.title = "\(mode.label) (\(HotkeyStore.shared.display(for: mode)))"
             item.isEnabled = meeting.isCapturing
+        }
+    }
+
+    /// If Input Monitoring was just granted (or the setting turned on),
+    /// start listening for double-tap ⌘ without a relaunch.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let monitor = DoubleTapCommandMonitor.shared
+        if DoubleTapCommandMonitor.isEnabled && !monitor.isRunning && DoubleTapCommandMonitor.hasPermission {
+            monitor.restart()
         }
     }
 

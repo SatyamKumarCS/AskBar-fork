@@ -13,6 +13,8 @@ struct SettingsView: View {
     @AppStorage("micAutoStop") private var micAutoStop: Bool = true
     @AppStorage("micAutoSendOnStop") private var micAutoSendOnStop: Bool = true
     @AppStorage("voiceSessionShortcutEnabled") private var voiceSessionShortcutEnabled: Bool = true
+    @AppStorage(DoubleTapCommandMonitor.enabledKey) private var doubleTapCommandEnabled: Bool = true
+    @State private var inputMonitoringGranted: Bool = DoubleTapCommandMonitor.hasPermission
     @AppStorage("meetingBufferDuration") private var meetingBufferDuration: Double = 60.0
     @AppStorage("meetingAutoTriggerEnabled") private var meetingAutoTriggerEnabled: Bool = false
     @AppStorage("meetingAutoTriggerInterval") private var meetingAutoTriggerInterval: Double = 30.0
@@ -136,6 +138,41 @@ struct SettingsView: View {
                     }
                 }
                 ScreenSolveHotkeyRow(store: hotkeyStore)
+                Toggle(isOn: $doubleTapCommandEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Double-tap ⌘ to hide / show")
+                        Text("Press ⌘ twice quickly to hide AskBar; again to bring it back exactly as it was (answers and Meeting Mode keep running).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: doubleTapCommandEnabled) { _, _ in
+                    DoubleTapCommandMonitor.shared.restart()
+                    inputMonitoringGranted = DoubleTapCommandMonitor.hasPermission
+                }
+                if doubleTapCommandEnabled && !inputMonitoringGranted {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Needs Input Monitoring permission")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("macOS only lets apps detect a lone ⌘ key with this permission. AskBar never records what you type.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                Button("Open Input Monitoring Settings") {
+                                    DoubleTapCommandMonitor.requestPermission()
+                                    DoubleTapCommandMonitor.openInputMonitoringSettings()
+                                }
+                                Button("Check again") {
+                                    inputMonitoringGranted = DoubleTapCommandMonitor.hasPermission
+                                    DoubleTapCommandMonitor.shared.restart()
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Section("Meeting suggestions") {
                 ForEach(SuggestionMode.allCases) { mode in
