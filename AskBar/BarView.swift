@@ -54,6 +54,10 @@ struct BarView: View {
     @State private var activeStreamIDs: Set<UUID> = []
     @State private var isSolvingScreen: Bool = false
     private var isLoading: Bool { !activeStreamIDs.isEmpty }
+    // Merging of mid-question pauses (see handleIncomingUtterance).
+    @State private var lastSpeakerMessageID: UUID?
+    @State private var lastSpeakerAt: Date = .distantPast
+    @State private var lastAutoReplyID: UUID?
 
     // MARK: Speech (mic) and meeting (call audio)
     @StateObject private var speechManager = SpeechManager.shared
@@ -1055,13 +1059,40 @@ struct BarView: View {
         let trimmed = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        // Always append a speaker bubble so the user sees what was heard.
-        let history = ConversationMemory.format(messages)
-        messages.append(ConversationMessage(role: .speaker,
-                                            text: trimmed,
-                                            isStreaming: false,
-                                            isError: false,
-                                            timestamp: Date()))
+        // A fragment that continues the previous question (the speaker only
+        // paused) is merged into its bubble; the answer to the partial
+        // question is dropped and the whole question is answered.
+        let now = Date()
+        let question: String
+        let history: String
+        if let speakerIdx = UtteranceContinuation.mergeTarget(in: messages,
+                                                              lastSpeakerID: lastSpeakerMessageID,
+                                                              lastSpeakerAt: lastSpeakerAt,
+                                                              lastAutoReplyID: lastAutoReplyID,
+                                                              now: now) {
+            if let replyID = lastAutoReplyID {
+                streamTasks[replyID]?.cancel()
+                streamTasks[replyID] = nil
+                activeStreamIDs.remove(replyID)
+                messages.removeAll { $0.id == replyID }
+            }
+            history = ConversationMemory.format(Array(messages[..<speakerIdx]))
+            messages[speakerIdx].text += " " + trimmed
+            question = messages[speakerIdx].text
+        } else {
+            // Always append a speaker bubble so the user sees what was heard.
+            history = ConversationMemory.format(messages)
+            let speakerMsg = ConversationMessage(role: .speaker,
+                                                 text: trimmed,
+                                                 isStreaming: false,
+                                                 isError: false,
+                                                 timestamp: now)
+            messages.append(speakerMsg)
+            lastSpeakerMessageID = speakerMsg.id
+            question = trimmed
+        }
+        lastSpeakerAt = now
+        lastAutoReplyID = nil
 
         // Only auto-respond when the toggle is on, and serialize replies so a
         // fast speaker cannot pile up overlapping API requests.
@@ -1074,12 +1105,13 @@ struct BarView: View {
                                         timestamp: Date())
         messages.append(aiMsg)
         let id = aiMsg.id
+        lastAutoReplyID = id
         activeStreamIDs.insert(id)
         let provider = selectedProvider
         let model = provider.selectedModel
         let timing = meetingModeCapture.lastUtteranceTiming
         let transcriptReadyNs = timing?.transcriptReadyNs ?? DispatchTime.now().uptimeNanoseconds
-        let prompt = "The other person on the call just said: \"\(trimmed)\"\n\nGive me a clear, simple reply I can say back."
+        let prompt = "The other person on the call just said: \"\(question)\"\n\nGive me a clear, simple reply I can say back."
         let resume = ResumeStore.shared
         let meetingContext = meetingModeCapture.getContextForPrompt()
         let languageMode = meetingLanguageMode
@@ -1090,7 +1122,7 @@ struct BarView: View {
                 streamTasks[id] = nil
             }
             do {
-                let projectContext = await ProjectManager.shared.context(for: trimmed, provider: provider)
+                let projectContext = await ProjectManager.shared.context(for: question, provider: provider)
                 let systemPrompt = buildSystemPrompt(meetingContext: meetingContext,
                                                      languageMode: languageMode,
                                                      resumeContext: resume.promptResumeContext,
@@ -1136,6 +1168,8 @@ struct BarView: View {
         activeStreamIDs.removeAll()
         lastAutoTriggerAt = nil
         lastAutoTriggerTranscript = ""
+        lastSpeakerMessageID = nil
+        lastAutoReplyID = nil
         messages.removeAll()
         isMinimized = false
         hasUnseenAnswer = false
